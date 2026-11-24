@@ -124,7 +124,7 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
                 Lists.newArrayList(new ChangeSchema.DataType(ChangeSchema.CqlType.INET),
                         new ChangeSchema.DataType(ChangeSchema.CqlType.INT)), true));
         assertBothTypes(changeSchema, "v4", new ChangeSchema.DataType(ChangeSchema.CqlType.UDT, myUdtType(), true));
-        // The UDT field order is part of the type.
+        // The translator reads UDT values by position, so the field order is part of the type.
         assertEquals(Arrays.asList("b", "a", "c"), new ArrayList<>(
                 changeSchema.getColumnDefinition("v4").getCdcLogDataType().getUdtType().getFields().keySet()));
         assertBothTypes(changeSchema, "v5", new ChangeSchema.DataType(ChangeSchema.CqlType.TUPLE,
