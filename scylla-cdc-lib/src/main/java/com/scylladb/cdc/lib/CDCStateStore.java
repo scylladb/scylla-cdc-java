@@ -98,9 +98,23 @@ public interface CDCStateStore {
     /**
      * Deletes saved states for tasks that are no longer active.
      *
-     * <p>Called when transitioning between CDC generations: the old generation's tasks are pruned
-     * before the new generation's tasks are started. Implementations may silently ignore task IDs
-     * that have no saved state.
+     * <p>Called when the consumer moves to a new CDC generation, after the new generation ID is
+     * saved, so a failed or interrupted switch never deletes the states of the generation that is
+     * still saved. The tasks are the previous generation's tasks that ran in this process and, when
+     * the consumer starts and finds the saved generation already consumed or expired, that
+     * generation's tasks, including the legacy tablet task state an earlier library version may
+     * have saved for it. During consumption, it is also called to delete a legacy tablet task state
+     * once the per-stream states replacing it are saved. If this method throws, the failure is
+     * logged and consumption continues. Implementations may silently ignore task IDs that have no
+     * saved state.
+     *
+     * <p><b>Leftover states:</b> a failed delete, a crash between saving the generation and the
+     * delete, an interrupted switch, and earlier library versions can leave states behind. A
+     * consumer starting from the store never reads a task state whose
+     * {@link TaskId#getGenerationId() generation} is older than the generation saved for its table
+     * (tablet-based CDC) or the saved vnode-based generation. Such states can be deleted while no
+     * consumer using this store is running. A running consumer can still read them, because after
+     * a failed generation save it retries from the generation it was consuming.
      *
      * @param tasks the set of task IDs whose state should be deleted
      */
