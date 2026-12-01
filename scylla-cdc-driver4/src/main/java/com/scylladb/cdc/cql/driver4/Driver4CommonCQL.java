@@ -61,6 +61,8 @@ class Driver4CommonCQL {
     /**
      * Decodes a ScyllaDB map extension, as 3.x {@code MapExtensionReader} does: a little-endian
      * 32-bit entry count, then each key and value as a little-endian 32-bit length and UTF-8 bytes.
+     * A repeated key is rejected, as 3.x's {@code ImmutableMap.Builder} does; invalid UTF-8 is
+     * replaced, not rejected, as 3.x's {@code new String} does.
      */
     static Map<String, String> parseMapExtension(ByteBuffer raw) {
         ByteBuffer data = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
@@ -71,7 +73,10 @@ class Driver4CommonCQL {
         Map<String, String> result = new HashMap<>();
         for (int i = 0; i < count; i++) {
             String key = readString(data);
-            result.put(key, readString(data));
+            String value = readString(data);
+            if (result.putIfAbsent(key, value) != null) {
+                throw new IllegalArgumentException("Duplicate key in a map extension: " + key);
+            }
         }
         return Collections.unmodifiableMap(result);
     }
@@ -110,7 +115,7 @@ class Driver4CommonCQL {
 
     /**
      * Reads the {@code ttl} CDC option from a raw {@code cdc} extension, failing the future if
-     * the extension is malformed.
+     * {@link #parseMapExtension} rejects it.
      */
     static CompletableFuture<Optional<Long>> decodeTTL(TableName tableName, ByteBuffer cdcExtension) {
         Map<String, String> cdcOptions;

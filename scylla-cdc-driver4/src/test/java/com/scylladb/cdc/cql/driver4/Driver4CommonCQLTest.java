@@ -27,10 +27,17 @@ public class Driver4CommonCQLTest {
      * Encodes entries the way ScyllaDB stores a map extension.
      */
     private static ByteBuffer encode(String... keysAndValues) {
+        byte[][] bytes = new byte[keysAndValues.length][];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = keysAndValues[i].getBytes(StandardCharsets.UTF_8);
+        }
+        return encodeBytes(bytes);
+    }
+
+    private static ByteBuffer encodeBytes(byte[]... keysAndValues) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         writeInt(out, keysAndValues.length / 2);
-        for (String s : keysAndValues) {
-            byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        for (byte[] bytes : keysAndValues) {
             writeInt(out, bytes.length);
             out.write(bytes, 0, bytes.length);
         }
@@ -101,6 +108,25 @@ public class Driver4CommonCQLTest {
             ExecutionException e = assertThrows(ExecutionException.class, Driver4CommonCQL.decodeTTL(TABLE, raw)::get);
             assertEquals("Invalid string length in a map extension: " + length, e.getCause().getCause().getMessage());
         }
+    }
+
+    @Test
+    public void testDecodeTTLFailsOnDuplicateKey() {
+        ByteBuffer raw = encode("ttl", "0", "ttl", "3600");
+        ExecutionException e = assertThrows(ExecutionException.class, Driver4CommonCQL.decodeTTL(TABLE, raw)::get);
+        assertEquals("Duplicate key in a map extension: ttl", e.getCause().getCause().getMessage());
+    }
+
+    @Test
+    public void testParseMapExtensionReplacesInvalidUtf8() throws Exception {
+        ByteBuffer raw = encodeBytes("ttl".getBytes(StandardCharsets.UTF_8), "3600".getBytes(StandardCharsets.UTF_8),
+                new byte[] {(byte) 0xFF}, new byte[0]);
+        Map<String, String> expected = new HashMap<>();
+        expected.put("ttl", "3600");
+        expected.put("\uFFFD", "");
+
+        assertEquals(expected, Driver4CommonCQL.parseMapExtension(raw));
+        assertEquals(Optional.of(3600L), Driver4CommonCQL.decodeTTL(TABLE, raw).get());
     }
 
     @Test
