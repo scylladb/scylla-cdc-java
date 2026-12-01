@@ -48,8 +48,9 @@ class Driver4CommonCQL {
     }
 
     /**
-     * Returns the table's raw {@code cdc} extension, or empty if the table does not have ScyllaDB
-     * CDC: 4.x has no counterpart of 3.x {@code TableOptionsMetadata.isScyllaCDC()}.
+     * Returns the table's raw {@code cdc} extension, or empty when it has none. Presence is the
+     * check, as in 3.x {@code TableOptionsMetadata.isScyllaCDC()}, which 4.x has no counterpart of,
+     * so a table with CDC disabled still has one (#262).
      */
     static Optional<ByteBuffer> cdcExtension(TableMetadata table) {
         @SuppressWarnings("unchecked")
