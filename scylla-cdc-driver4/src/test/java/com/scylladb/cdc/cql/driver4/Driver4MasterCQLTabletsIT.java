@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -55,16 +56,24 @@ public class Driver4MasterCQLTabletsIT extends BaseScyllaTabletsIntegrationTest 
     @Test
     public void testTabletsMasterResolvesNamesAsValidation() throws InterruptedException, ExecutionException, TimeoutException {
         driverSession.execute("CREATE TABLE ks.\"Events\"(p int PRIMARY KEY, v int) WITH cdc = {'enabled': true}");
+        driverSession.execute("CREATE TABLE ks.\"order\"(p int PRIMARY KEY, v int) WITH cdc = {'enabled': true}");
         MasterCQL masterCQL = new Driver4MasterCQL(buildLibrarySession());
 
-        // A quoted name is exact and an unquoted one is case-insensitive, as validateTable resolves them.
-        for (TableName tableName : new TableName[] {new TableName("ks", "\"Events\""), new TableName("KS", "\"Events\"")}) {
+        // A quoted name is exact, an unquoted one is case-insensitive, and the reserved word order,
+        // which CQL needs quoted, is taken as-is. The tablet queries bind what validateTable finds.
+        TableName[] tableNames = {new TableName("ks", "\"Events\""), new TableName("KS", "\"Events\""),
+                new TableName("ks", "order")};
+        String[] storedNames = {"Events", "Events", "order"};
+        for (int i = 0; i < tableNames.length; i++) {
+            TableName tableName = tableNames[i];
+            assertEquals(Optional.empty(), masterCQL.validateTable(tableName).get(SCYLLA_TIMEOUT_MS, TimeUnit.MILLISECONDS),
+                    tableName.toString());
             assertTrue(masterCQL.usesTablets(tableName));
             GenerationId tableGeneration = masterCQL.fetchFirstTableGenerationId(tableName)
                     .get(SCYLLA_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             GenerationMetadata metadata = masterCQL.fetchTableGenerationMetadata(tableName, tableGeneration)
                     .get(SCYLLA_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            assertEquals(currentStreams("Events", tableGeneration.getGenerationStart().toDate().toInstant()),
+            assertEquals(currentStreams(storedNames[i], tableGeneration.getGenerationStart().toDate().toInstant()),
                     metadata.getStreams(), tableName.toString());
         }
     }
