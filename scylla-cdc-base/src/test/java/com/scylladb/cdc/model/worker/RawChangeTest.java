@@ -159,6 +159,23 @@ public class RawChangeTest {
     }
 
     @Test
+    public void testGetDeletedElementsWithNullCell() {
+        // Keep the null returned by a driver instead of the mock's empty-set normalization.
+        RawChange change = new MockRawChange(TEST_SCHEMA_NONFROZEN_COLLECTIONS, Collections.emptyMap()) {
+            @Override
+            public Object getAsObject(ChangeSchema.ColumnDefinition columnDefinition) {
+                return null;
+            }
+        };
+
+        for (String columnName : new String[] {"v", "v2", "v3"}) {
+            assertEquals(Collections.emptySet(), change.getDeletedElements(columnName));
+            assertEquals(Collections.emptySet(),
+                    change.getDeletedElements(change.getSchema().getColumnDefinition(columnName)));
+        }
+    }
+
+    @Test
     public void testParseOperationType() {
         for (RawChange.OperationType type : RawChange.OperationType.values()) {
             assertEquals(type, RawChange.OperationType.parse(type.operationId));
