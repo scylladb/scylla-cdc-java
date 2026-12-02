@@ -11,6 +11,7 @@ import com.scylladb.cdc.cql.SslConfig;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
+import io.netty.util.ReferenceCountUtil;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLException;
@@ -29,9 +30,15 @@ public class Driver3Session implements AutoCloseable {
     private final Session driverSession;
     private final ConsistencyLevel consistencyLevel;
 
+    private final SslContext sslContext;
+    private boolean closed;
+
     public Driver3Session(CQLConfiguration cqlConfiguration) {
-        Cluster.Builder clusterBuilder = Cluster.builder()
-                .withProtocolVersion(ProtocolVersion.NEWEST_SUPPORTED);
+        this(cqlConfiguration, Cluster.builder());
+    }
+
+    Driver3Session(CQLConfiguration cqlConfiguration, Cluster.Builder clusterBuilder) {
+        clusterBuilder.withProtocolVersion(ProtocolVersion.NEWEST_SUPPORTED);
         clusterBuilder = clusterBuilder
             .withPort(cqlConfiguration.defaultPort)
             .addContactPointsWithPorts(cqlConfiguration.contactPoints);
@@ -58,70 +65,6 @@ public class Driver3Session implements AutoCloseable {
         }
         clusterBuilder.withPoolingOptions(poolingOptions);
 
-        if (cqlConfiguration.sslConfig != null) {
-            SslConfig sslConfig = cqlConfiguration.sslConfig;
-            final SslContextBuilder sslContextBuilder = SslContextBuilder.forClient();
-            System.out.println(sslConfig.getClass().getProtectionDomain().getCodeSource().getLocation());
-            sslContextBuilder.sslProvider(SslProvider.valueOf(sslConfig.sslProviderString));
-            if (sslConfig.trustStorePath != null) {
-                final KeyStore trustKeyStore = createKeyStore(sslConfig.trustStorePath, sslConfig.trustStorePassword);
-
-                final TrustManagerFactory trustManagerFactory;
-                try {
-                    trustManagerFactory =
-                            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                    trustManagerFactory.init(trustKeyStore);
-                } catch (NoSuchAlgorithmException e) {
-                    throw new RuntimeException("Exception while creating TrustManagerFactory", e);
-                } catch (KeyStoreException e) {
-                    throw new RuntimeException("Exception while calling TrustManagerFactory.init()", e);
-                }
-                sslContextBuilder.trustManager(trustManagerFactory);
-            }
-
-            if (sslConfig.keyStorePath != null) {
-                final KeyStore keyStore = createKeyStore(sslConfig.keyStorePath, sslConfig.keyStorePassword);
-
-                final KeyManagerFactory keyManagerFactory;
-                try {
-                    keyManagerFactory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-                    keyManagerFactory.init(keyStore, sslConfig.keyStorePassword.toCharArray());
-                } catch (NoSuchAlgorithmException e) {
-                    throw new RuntimeException("Exception while creating KeyManagerFactory", e);
-                } catch (UnrecoverableKeyException | KeyStoreException e) {
-                    throw new RuntimeException("Exception while calling KeyManagerFactory.init()", e);
-                }
-                sslContextBuilder.keyManager(keyManagerFactory);
-            }
-
-            if (sslConfig.cipherSuites.size() > 0) {
-                sslContextBuilder.ciphers(sslConfig.cipherSuites);
-            }
-
-            if (sslConfig.certPath != null && sslConfig.privateKeyPath != null) {
-                try {
-                    sslContextBuilder.keyManager(new BufferedInputStream(new FileInputStream(sslConfig.certPath)),
-                            new BufferedInputStream(new FileInputStream(sslConfig.privateKeyPath)));
-                } catch (IllegalArgumentException e) {
-                    throw new RuntimeException(String.format("Invalid certificate or private key: %s", e.getMessage()));
-                } catch (FileNotFoundException e) {
-                    throw new RuntimeException("Invalid certificate or private key file path", e);
-                }
-            } else if ((sslConfig.certPath == null) != (sslConfig.privateKeyPath == null)) {
-                throw new RuntimeException(String.format("%s cannot be set without %s and vice-versa: %s is not set",
-                        "scylla.ssl.openssl.keyCertChain", "scylla.ssl.openssl.privateKey",
-                        (sslConfig.certPath == null) ? "scylla.ssl.openssl.keyCertChain" : "scylla.ssl.openssl.privateKey"));
-            }
-
-            final SslContext context;
-            try {
-                context = sslContextBuilder.build();
-            } catch (SSLException e) {
-                throw new RuntimeException(e);
-            }
-            final SSLOptions sslOptions = new RemoteEndpointAwareNettySSLOptions(context);
-            clusterBuilder.withSSL(sslOptions);
-        }
 
         // Deliberately set the protocol version to V4,
         // as V5 implements returning a metadata id (schema id)
@@ -176,9 +119,6 @@ public class Driver3Session implements AutoCloseable {
             clusterBuilder = clusterBuilder.withQueryOptions(queryOptions);
         }
 
-        driverCluster = clusterBuilder.build();
-        driverSession = driverCluster.connect();
-
         switch (cqlConfiguration.getConsistencyLevel()) {
             case ONE:
                 consistencyLevel = ConsistencyLevel.ONE;
@@ -204,6 +144,28 @@ public class Driver3Session implements AutoCloseable {
             default:
                 throw new IllegalStateException("Unsupported consistency level: " + cqlConfiguration.getConsistencyLevel());
         }
+
+        sslContext = cqlConfiguration.sslConfig == null ? null : createSslContext(cqlConfiguration.sslConfig);
+        Cluster cluster = null;
+        try {
+            if (sslContext != null) {
+                clusterBuilder.withSSL(new RemoteEndpointAwareNettySSLOptions(sslContext));
+            }
+            cluster = clusterBuilder.build();
+            driverSession = cluster.connect();
+            driverCluster = cluster;
+        } catch (RuntimeException | Error e) {
+            try {
+                if (cluster != null) {
+                    cluster.close();
+                }
+            } catch (RuntimeException | Error cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            } finally {
+                ReferenceCountUtil.release(sslContext);
+            }
+            throw e;
+        }
     }
 
     protected Session getDriverSession() {
@@ -215,13 +177,94 @@ public class Driver3Session implements AutoCloseable {
     }
 
     @Override
-    public void close() {
-        if (driverSession != null) {
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        Throwable closeFailure = null;
+        try {
             driverSession.close();
+        } catch (RuntimeException | Error e) {
+            closeFailure = e;
+            throw e;
+        } finally {
+            try {
+                driverCluster.close();
+            } catch (RuntimeException | Error e) {
+                if (closeFailure != null) {
+                    closeFailure.addSuppressed(e);
+                } else {
+                    throw e;
+                }
+            } finally {
+                // Engines own separate references; release ours after driver shutdown.
+                ReferenceCountUtil.release(sslContext);
+            }
         }
-        if (driverCluster != null) {
-            driverCluster.close();
+    }
+
+    private SslContext createSslContext(SslConfig sslConfig) {
+        final SslContextBuilder sslContextBuilder = SslContextBuilder.forClient();
+        System.out.println(sslConfig.getClass().getProtectionDomain().getCodeSource().getLocation());
+        sslContextBuilder.sslProvider(SslProvider.valueOf(sslConfig.sslProviderString));
+        if (sslConfig.trustStorePath != null) {
+            final KeyStore trustKeyStore = createKeyStore(sslConfig.trustStorePath, sslConfig.trustStorePassword);
+
+            final TrustManagerFactory trustManagerFactory;
+            try {
+                trustManagerFactory =
+                        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                trustManagerFactory.init(trustKeyStore);
+            } catch (NoSuchAlgorithmException e) {
+                throw new RuntimeException("Exception while creating TrustManagerFactory", e);
+            } catch (KeyStoreException e) {
+                throw new RuntimeException("Exception while calling TrustManagerFactory.init()", e);
+            }
+            sslContextBuilder.trustManager(trustManagerFactory);
         }
+
+        if (sslConfig.keyStorePath != null) {
+            final KeyStore keyStore = createKeyStore(sslConfig.keyStorePath, sslConfig.keyStorePassword);
+
+            final KeyManagerFactory keyManagerFactory;
+            try {
+                keyManagerFactory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+                keyManagerFactory.init(keyStore, sslConfig.keyStorePassword.toCharArray());
+            } catch (NoSuchAlgorithmException e) {
+                throw new RuntimeException("Exception while creating KeyManagerFactory", e);
+            } catch (UnrecoverableKeyException | KeyStoreException e) {
+                throw new RuntimeException("Exception while calling KeyManagerFactory.init()", e);
+            }
+            sslContextBuilder.keyManager(keyManagerFactory);
+        }
+
+        if (sslConfig.cipherSuites.size() > 0) {
+            sslContextBuilder.ciphers(sslConfig.cipherSuites);
+        }
+
+        if (sslConfig.certPath != null && sslConfig.privateKeyPath != null) {
+            try {
+                sslContextBuilder.keyManager(new BufferedInputStream(new FileInputStream(sslConfig.certPath)),
+                        new BufferedInputStream(new FileInputStream(sslConfig.privateKeyPath)));
+            } catch (IllegalArgumentException e) {
+                throw new RuntimeException(String.format("Invalid certificate or private key: %s", e.getMessage()));
+            } catch (FileNotFoundException e) {
+                throw new RuntimeException("Invalid certificate or private key file path", e);
+            }
+        } else if ((sslConfig.certPath == null) != (sslConfig.privateKeyPath == null)) {
+            throw new RuntimeException(String.format("%s cannot be set without %s and vice-versa: %s is not set",
+                    "scylla.ssl.openssl.keyCertChain", "scylla.ssl.openssl.privateKey",
+                    (sslConfig.certPath == null) ? "scylla.ssl.openssl.keyCertChain" : "scylla.ssl.openssl.privateKey"));
+        }
+
+        final SslContext context;
+        try {
+            context = sslContextBuilder.build();
+        } catch (SSLException e) {
+            throw new RuntimeException(e);
+        }
+        return context;
     }
 
     private KeyStore createKeyStore(String path, String password) {
