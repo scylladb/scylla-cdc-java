@@ -34,7 +34,8 @@ public final class CDCConsumer implements AutoCloseable {
 
     private CDCConsumer(CQLConfiguration cqlConfiguration, MasterConfiguration.Builder masterConfigurationBuilder,
                        WorkerConfiguration.Builder workerConfigurationBuilder, Supplier<ScheduledExecutorService> executorServiceSupplier,
-                       Function<Driver3Session, WorkerCQL> workerCQLProvider, TaskStateBackend backend) {
+                       Function<Driver3Session, WorkerCQL> workerCQLProvider, TaskStateBackend backend,
+                       Function<CQLConfiguration, Driver3Session> sessionFactory) {
         Preconditions.checkNotNull(cqlConfiguration);
         Preconditions.checkNotNull(masterConfigurationBuilder);
         Preconditions.checkNotNull(workerConfigurationBuilder);
@@ -42,14 +43,25 @@ public final class CDCConsumer implements AutoCloseable {
 
         this.cdcThreadGroup = new ThreadGroup("Scylla-CDC-Threads");
 
-        this.session = new Driver3Session(cqlConfiguration);
-        workerConfigurationBuilder.withCQL(workerCQLProvider.apply(session));
-        this.transport = new LocalTransport(workerConfigurationBuilder, executorServiceSupplier, backend);
+        this.session = sessionFactory.apply(cqlConfiguration);
+        try {
+            workerConfigurationBuilder.withCQL(workerCQLProvider.apply(session));
+            this.transport = new LocalTransport(workerConfigurationBuilder, executorServiceSupplier, backend);
 
-        MasterCQL masterCQL = new Driver3MasterCQL(session);
-        this.masterConfiguration = masterConfigurationBuilder
-                .withCQL(masterCQL)
-                .withTransport(transport).build();
+            MasterCQL masterCQL = new Driver3MasterCQL(session);
+            this.masterConfiguration = masterConfigurationBuilder
+                    .withCQL(masterCQL)
+                    .withTransport(transport).build();
+        } catch (Throwable failure) {
+            try {
+                session.close();
+            } catch (Throwable closeFailure) {
+                if (closeFailure != failure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
+            throw failure;
+        }
     }
 
     public void start() {
@@ -361,12 +373,17 @@ public final class CDCConsumer implements AutoCloseable {
         }
 
         public CDCConsumer build() {
+            return build(Driver3Session::new);
+        }
+
+        CDCConsumer build(Function<CQLConfiguration, Driver3Session> sessionFactory) {
             Supplier<ScheduledExecutorService> executorServiceSupplier = getDefaultExecutorServiceSupplier(workersCount);
             TaskStateBackend backend = stateStore == null
                     ? new InProcessTaskStateBackend()
                     : new StoreBackedTaskStateBackend(stateStore);
             return new CDCConsumer(cqlConfigurationBuilder.build(),
-                    masterConfigurationBuilder, workerConfigurationBuilder, executorServiceSupplier, workerCQLProvider, backend);
+                    masterConfigurationBuilder, workerConfigurationBuilder, executorServiceSupplier, workerCQLProvider,
+                    backend, sessionFactory);
         }
 
         private static int getDefaultWorkersCount() {
