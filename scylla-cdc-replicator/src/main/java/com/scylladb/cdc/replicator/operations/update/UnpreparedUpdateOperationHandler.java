@@ -23,7 +23,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -110,14 +109,7 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                         if (cMap == null) {
                             op = set(c.getName(), null);
                         } else {
-                            TreeMap<UUID, Object> sorted = new TreeMap<>();
-                            for (Map.Entry<UUID, Object> e : cMap.entrySet()) {
-                                sorted.put(e.getKey(), e.getValue());
-                            }
-                            List<Object> list = new ArrayList<>();
-                            for (Map.Entry<UUID, Object> e : sorted.entrySet()) {
-                                list.add(e.getValue());
-                            }
+                            List<Object> list = new ArrayList<>(cMap.values());
                             op = set(c.getName(), list);
                         }
                     } else {

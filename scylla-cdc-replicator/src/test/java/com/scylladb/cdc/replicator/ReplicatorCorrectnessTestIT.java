@@ -8,6 +8,11 @@ import com.datastax.driver.core.schemabuilder.SchemaBuilder;
 import com.datastax.driver.core.ResultSet;
 import com.datastax.driver.core.Row;
 import com.datastax.driver.core.querybuilder.Select;
+import com.scylladb.cdc.model.worker.RawChange;
+import com.scylladb.cdc.replicator.operations.update.UnpreparedUpdateOperationHandler;
+import com.scylladb.cdc.replicator.driver3.Driver3FromLibraryTranslator;
+import java.lang.reflect.Proxy;
+import org.junit.jupiter.api.Test;
 import com.scylladb.cdc.lib.CDCConsumer;
 import com.scylladb.cdc.replicator.Main.Mode;
 import com.scylladb.cdc.model.TableName;
@@ -24,11 +29,13 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 import java.util.*;
 
 import static org.awaitility.Awaitility.with;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tag("integration")
 public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
@@ -415,6 +422,82 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
             );
 
             performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class, names = {"POST_IMAGE"})
+      public void testListTimeuuidOrder(Mode mode) {
+            // Only POST_IMAGE reconstructs this list through the prepared binding path.
+            // Timestamp order crosses both the signed time_low boundary and its wrap.
+            performTest(listTimeuuidData(), mode);
+      }
+
+      @Test
+      public void testListOverwriteTimeuuidOrder() throws Exception {
+            TestData data = listTimeuuidData();
+            prepareTables(data);
+            CompletableFuture<RawChange> postimage = new CompletableFuture<>();
+            CDCConsumer consumer = CDCConsumer.builder()
+                  .addContactPoint(new InetSocketAddress(hostnameSrc, portSrc))
+                  .addTable(new TableName(data.schema.keyspace, data.schema.tableName))
+                  .withWorkersCount(1)
+                  .withQueryTimeWindowSizeMs(3000)
+                  .withConfidenceWindowSizeMs(3000)
+                  .withConsumer(change -> {
+                        if (change.getOperationType() == RawChange.OperationType.POST_IMAGE
+                              && change.getAsObject("v") != null) {
+                              postimage.complete(change);
+                        }
+                        return CompletableFuture.completedFuture(null);
+                  }).build();
+            RawChange original;
+            try {
+                  Optional<Throwable> validation = consumer.validate();
+                  if (validation.isPresent()) {
+                        fail("Validation error of the source table: " + validation.get().getMessage());
+                  }
+                  consumer.start();
+                  for (String query : data.queries) {
+                        srcSession.execute(String.format(query, data.schema.keyspace + "." + data.schema.tableName));
+                  }
+                  original = postimage.get(DEFAULT_AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } finally {
+                  consumer.stop();
+            }
+            // Reuse the real decoded map as an overwrite delta to exercise the unprepared handler.
+            RawChange overwrite = (RawChange)
+                  Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[]{RawChange.class},
+                        (proxy, method, args) -> method.getName().equals("getIsDeleted")
+                              ? true : method.invoke(original, args));
+            UnpreparedUpdateOperationHandler handler =
+                  new UnpreparedUpdateOperationHandler(
+                        dstSession, dstSession.getCluster().getMetadata()
+                              .getKeyspace(data.schema.keyspace).getTable(data.schema.tableName),
+                        new Driver3FromLibraryTranslator(
+                              dstSession.getCluster().getMetadata()));
+            dstSession.execute(handler.getStatement(overwrite, ConsistencyLevel.QUORUM));
+            assertEquals(Arrays.asList(1, 2, 3, 4),
+                  dstSession.execute(QueryBuilder.select("v")
+                        .from(data.schema.keyspace, data.schema.tableName)
+                        .where(QueryBuilder.eq("pk", data.testName)).and(QueryBuilder.eq("ck", 1)))
+                        .one().getList("v", Integer.class));
+      }
+
+      private static TestData listTimeuuidData() {
+            return new TestData(
+                  "listTimeuuidOrder",
+                  schemaLists,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, v) VALUES ('listTimeuuidOrder', 1, null)",
+                        "UPDATE %s SET " +
+                              "v[scylla_timeuuid_list_index(7fffffff-0000-1000-8000-000000000001)] = 1, " +
+                              "v[scylla_timeuuid_list_index(80000000-0000-1000-8000-000000000001)] = 2, " +
+                              "v[scylla_timeuuid_list_index(ffffffff-0000-1000-8000-000000000001)] = 3, " +
+                              "v[scylla_timeuuid_list_index(00000000-0001-1000-8000-000000000001)] = 4 " +
+                              "WHERE pk = 'listTimeuuidOrder' AND ck = 1"
+                  }
+            );
       }
 
       // @ParameterizedTest
