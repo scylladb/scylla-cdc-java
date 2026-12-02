@@ -74,6 +74,9 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                             op = putAll(c.getName(), (Map) driver3FromLibraryTranslator.translate(change.getCell(c.getName())));
                         } else if (c.getType().getName() == DataType.Name.LIST) {
                             Map<UUID, Object> cMap = (Map<UUID, Object>) driver3FromLibraryTranslator.translate(change.getCell(c.getName()));
+                            if (cMap == null) {
+                                return;
+                            }
                             for (Map.Entry<UUID, Object> e : cMap.entrySet()) {
                                 builder.with(new ListSetIdxTimeUUIDAssignment(c.getName(), e.getKey(), e.getValue()));
                             }

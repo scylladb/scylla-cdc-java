@@ -250,6 +250,18 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
             "CREATE TABLE ks.tbl_udts (pk text, ck int, v ks.udt_simple, PRIMARY KEY (pk, ck))"
       );
 
+      private static final Schema schemaUntouchedUdt = new Schema(
+            "ks",
+            "tbl_untouched_udt",
+            "CREATE TABLE ks.tbl_untouched_udt (pk text, ck int, u ks.udt_simple, v int, PRIMARY KEY (pk, ck))"
+      );
+
+      private static final Schema schemaUntouchedList = new Schema(
+            "ks",
+            "tbl_untouched_list",
+            "CREATE TABLE ks.tbl_untouched_list (pk text, ck int, l list<int>, v int, PRIMARY KEY (pk, ck))"
+      );
+
       @ParameterizedTest
       @EnumSource(value = Mode.class)
       public void testSimpleInserts(Mode mode) {
@@ -627,12 +639,27 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
       public void testUntouchedUdt(Mode mode) {
             TestData data = new TestData(
                   "untouchedUdt",
-                  new Schema("ks", "tbl_untouched_udt",
-                        "CREATE TABLE ks.tbl_untouched_udt (pk text, ck int, u ks.udt_simple, v int, PRIMARY KEY (pk, ck))"),
+                  schemaUntouchedUdt,
                   new String[] {
-                        "INSERT INTO %s (pk, ck, u, v) VALUES ('udt', 1, {a: 2, b: 3, c: 'keep'}, 0)",
-                        "UPDATE %s SET v = 1 WHERE pk = 'udt' AND ck = 1",
-                        "UPDATE %s SET v = 2 WHERE pk = 'udt' AND ck = 2",
+                        "INSERT INTO %s (pk, ck, u, v) VALUES ('untouchedUdt', 1, {a: 2, b: 3, c: 'keep'}, 0)",
+                        "UPDATE %s SET v = 1 WHERE pk = 'untouchedUdt' AND ck = 1",
+                        "UPDATE %s SET v = 2 WHERE pk = 'untouchedUdt' AND ck = 2",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testUntouchedList(Mode mode) {
+            TestData data = new TestData(
+                  "untouchedList",
+                  schemaUntouchedList,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, l, v) VALUES ('untouchedList', 1, [2, 3], 0)",
+                        "UPDATE %s SET v = 1 WHERE pk = 'untouchedList' AND ck = 1",
+                        "UPDATE %s SET v = 2 WHERE pk = 'untouchedList' AND ck = 2",
                   }
             );
 
