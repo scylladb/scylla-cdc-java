@@ -395,8 +395,9 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
       }
 
       @ParameterizedTest
-      @EnumSource(Mode.class)
+      @EnumSource(value = Mode.class, names = {"POST_IMAGE"})
       public void testListTimeuuidOrder(Mode mode) {
+            // Only POST_IMAGE reconstructs this list through the prepared binding path.
             // Timestamp order crosses both the signed time_low boundary and its wrap.
             performTest(listTimeuuidData(), mode);
       }
@@ -408,7 +409,7 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
             CompletableFuture<RawChange> postimage = new CompletableFuture<>();
             CDCConsumer consumer = CDCConsumer.builder()
                   .addContactPoint(new InetSocketAddress(hostnameSrc, portSrc))
-                  .addTable(new TableName("ks", "tbl_lists"))
+                  .addTable(new TableName(data.schema.keyspace, data.schema.tableName))
                   .withWorkersCount(1)
                   .withQueryTimeWindowSizeMs(3000)
                   .withConfidenceWindowSizeMs(3000)
@@ -420,10 +421,14 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
                         return CompletableFuture.completedFuture(null);
                   }).build();
             RawChange original;
-            consumer.start();
             try {
+                  Optional<Throwable> validation = consumer.validate();
+                  if (validation.isPresent()) {
+                        fail("Validation error of the source table: " + validation.get().getMessage());
+                  }
+                  consumer.start();
                   for (String query : data.queries) {
-                        srcSession.execute(String.format(query, "ks.tbl_lists"));
+                        srcSession.execute(String.format(query, data.schema.keyspace + "." + data.schema.tableName));
                   }
                   original = postimage.get(DEFAULT_AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } finally {
@@ -437,12 +442,15 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
                               ? true : method.invoke(original, args));
             UnpreparedUpdateOperationHandler handler =
                   new UnpreparedUpdateOperationHandler(
-                        dstSession, dstSession.getCluster().getMetadata().getKeyspace("ks").getTable("tbl_lists"),
+                        dstSession, dstSession.getCluster().getMetadata()
+                              .getKeyspace(data.schema.keyspace).getTable(data.schema.tableName),
                         new Driver3FromLibraryTranslator(
                               dstSession.getCluster().getMetadata()));
             dstSession.execute(handler.getStatement(overwrite, ConsistencyLevel.QUORUM));
             assertEquals(Arrays.asList(1, 2, 3, 4),
-                  dstSession.execute("SELECT v FROM ks.tbl_lists WHERE pk = 'listTimeuuidOrder' AND ck = 1")
+                  dstSession.execute(QueryBuilder.select("v")
+                        .from(data.schema.keyspace, data.schema.tableName)
+                        .where(QueryBuilder.eq("pk", data.testName)).and(QueryBuilder.eq("ck", 1)))
                         .one().getList("v", Integer.class));
       }
 
