@@ -73,11 +73,12 @@ public class Driver3FromLibraryTranslator {
             // Java-Driver-specific types
             case UDT: {
                 Map<?, ?> libraryUDT = (Map<?, ?>) libraryObject;
-                UserType driverUDTType = clusterMetadata.getKeyspace(libraryDataType.getUdtType().getKeyspace()).getUserType(libraryDataType.getUdtType().getName());
+                UserType driverUDTType = (UserType) getDriverDataType(libraryDataType);
                 UDTValue driverUDTValue = driverUDTType.newValue();
                 for (Map.Entry<String, ChangeSchema.DataType> entry : libraryDataType.getUdtType().getFields().entrySet()) {
                     Object fieldObject = translate(((Field)libraryUDT.get(entry.getKey())).getAsObject(), entry.getValue());
-                    driverUDTValue.set(entry.getKey(), fieldObject, getTypeCodec(driverUDTType.getFieldType(entry.getKey())));
+                    String fieldName = Metadata.quote(entry.getKey());
+                    driverUDTValue.set(fieldName, fieldObject, getTypeCodec(driverUDTType.getFieldType(fieldName)));
                 }
                 return driverUDTValue;
             }
@@ -176,8 +177,8 @@ public class Driver3FromLibraryTranslator {
                 return DataType.set(innerType);
             }
             case UDT: {
-                return clusterMetadata.getKeyspace(libraryDataType.getUdtType().getKeyspace())
-                        .getUserType(libraryDataType.getUdtType().getName());
+                return clusterMetadata.getKeyspace(Metadata.quote(libraryDataType.getUdtType().getKeyspace()))
+                        .getUserType(Metadata.quote(libraryDataType.getUdtType().getName()));
             }
             case TUPLE: {
                 List<DataType> innerTypes = libraryDataType.getTypeArguments().stream()
