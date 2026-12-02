@@ -350,6 +350,36 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
 
       @ParameterizedTest
       @EnumSource(value = Mode.class)
+      public void testTupleRangeDeletes(Mode mode) {
+            String[] restrictions = {
+                  "(ck1, ck2) >= (1, 2) AND (ck1, ck2) <= (3, 4)",
+                  "(ck1, ck2) > (1, 2) AND (ck1, ck2) < (3, 4)",
+                  "(ck1, ck2) >= (1, 2)",
+                  "(ck1, ck2) > (1, 2)",
+                  "(ck1, ck2) <= (3, 4)",
+                  "(ck1, ck2) < (3, 4)",
+                  "(ck1) >= (1) AND (ck1, ck2) < (3, 4)",
+                  "(ck1, ck2) > (1, 2) AND (ck1) <= (3)",
+                  "ck1 = 2 AND ck2 > 1 AND ck2 < 4"
+            };
+            List<String> queries = new ArrayList<>();
+            for (int i = 0; i < restrictions.length; i++) {
+                  String partition = "tupleRange" + i;
+                  for (int ck1 = 0; ck1 <= 4; ck1++) {
+                        for (int ck2 = 0; ck2 <= 5; ck2++) {
+                              queries.add(String.format(
+                                    "INSERT INTO %%s (pk, ck1, ck2, v) VALUES ('%s', %d, %d, 0)",
+                                    partition, ck1, ck2));
+                        }
+                  }
+                  queries.add("DELETE FROM %s WHERE pk = '" + partition + "' AND " + restrictions[i]);
+            }
+            performTest(new TestData("tupleRangeDeletes", schemaMultipleClusteringKeys,
+                  queries.toArray(new String[0])), mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
       public void testBlobs(Mode mode) {
             TestData data = new TestData(
                   "blobs", 

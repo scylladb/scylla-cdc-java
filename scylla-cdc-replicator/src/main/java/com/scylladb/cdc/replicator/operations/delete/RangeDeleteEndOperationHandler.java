@@ -13,7 +13,8 @@ import com.scylladb.cdc.model.worker.cql.Cell;
 import com.scylladb.cdc.replicator.driver3.Driver3FromLibraryTranslator;
 import com.scylladb.cdc.replicator.operations.ExecutingStatementHandler;
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.datastax.driver.core.querybuilder.QueryBuilder.*;
 
@@ -29,7 +30,7 @@ public class RangeDeleteEndOperationHandler extends ExecutingStatementHandler {
         //
         // DELETE FROM table
         // USING TIMESTAMP ?
-        // WHERE pk1 = ? AND pk2 = ? ... AND ck1 = ? AND ck2 = ? ... [AND ck_n [> | >=] ?] [AND ck_n [< | <=] ?]
+        // WHERE pk1 = ? AND pk2 = ? ... [AND (ck1, ...) [> | >=] (?, ...)] [AND (ck1, ...) [< | <=] (?, ...)]
 
         StreamId streamId = change.getId().getStreamId();
 
@@ -42,64 +43,15 @@ public class RangeDeleteEndOperationHandler extends ExecutingStatementHandler {
 
         Delete builder = QueryBuilder.delete().from(tableMetadata);
 
-        // Iterate over primary key columns. The while loop
-        // will add those restrictions:
-        //
-        // WHERE pk_i = ?
-        // WHERE ck_i = ?
-        //
-        // When we exit the loop, we will finally add the
-        // range restriction: WHERE ck_n [> | >=] ? AND ck_n [< | <=] ?
-        //
-        Iterator<ColumnMetadata> columnIterator = tableMetadata.getPrimaryKey().iterator();
-        ColumnMetadata currentColumn = columnIterator.next();
-        Cell startCell = start.change.getCell(currentColumn.getName());
-        Cell endCell = change.getCell(currentColumn.getName());
-
-        while (columnIterator.hasNext()) {
-            ColumnMetadata nextColumn = columnIterator.next();
-            Cell newStartCell = start.change.getCell(nextColumn.getName());
-            Cell newEndCell = change.getCell(nextColumn.getName());
-
-            if (newStartCell.getAsObject() == null && newEndCell.getAsObject() == null) {
-                // For example:
-                // DELETE FROM table WHERE pk1 = 5 AND pk2 = 3 AND ck1 = 6 AND ck2 > 7 AND ck2 < 15
-                //
-                // results in the following start and end range bounds:
-                //
-                //         pk1 |  pk2 |  ck1 |  ck2 |  ck3
-                //        -----|------|------|------|-----
-                // start:    1 |    3 |    6 |    7 | NULL
-                // end:      1 |    3 |    6 |   15 | NULL
-                //
-                // So if the next column is NULL, we know that the current column
-                // has a range. Therefore break, as this loop only handles
-                // equality constraints.
-                break;
-            }
-
-            // WHERE pk_i = ?
-            // WHERE ck_i = ?
-            builder.where(eq(currentColumn.getName(), driver3FromLibraryTranslator.translate(startCell)));
-
-            startCell = newStartCell;
-            endCell = newEndCell;
-            currentColumn = nextColumn;
+        for (ColumnMetadata column : tableMetadata.getPartitionKey()) {
+            builder.where(eq(column.getName(), driver3FromLibraryTranslator.translate(
+                    start.change.getCell(column.getName()))));
         }
 
-        // We exited the loop, so the current column
-        // has a range restriction: WHERE ck_n [> | >=] ? AND ck_n [< | <=] ?
-        //
-        // Half-open ranges are represented by NULL, so don't add
-        // a restriction in such a case.
-        if (startCell.getAsObject() != null) {
-            builder.where(start.isInclusive ? gte(currentColumn.getName(), driver3FromLibraryTranslator.translate(startCell))
-                    : gt(currentColumn.getName(), driver3FromLibraryTranslator.translate(startCell)));
-        }
-        if (endCell.getAsObject() != null) {
-            builder.where(isEndInclusive ? lte(currentColumn.getName(), driver3FromLibraryTranslator.translate(endCell))
-                    : lt(currentColumn.getName(), driver3FromLibraryTranslator.translate(endCell)));
-        }
+        // A CDC bound contains a non-null clustering prefix. Preserve the whole
+        // prefix: comparing only its last component loses lexicographic ordering.
+        addBound(builder, start.change, true, start.isInclusive);
+        addBound(builder, change, false, isEndInclusive);
 
         // USING TIMESTAMP ?
         builder.using(timestamp(change.getId().getChangeTime().getTimestamp()));
@@ -107,6 +59,28 @@ public class RangeDeleteEndOperationHandler extends ExecutingStatementHandler {
         builder.setConsistencyLevel(consistencyLevel);
         builder.setIdempotent(true);
         return builder;
+    }
+
+    private void addBound(Delete builder, RawChange change, boolean isStart, boolean inclusive) {
+        List<String> columns = new ArrayList<>();
+        List<Object> values = new ArrayList<>();
+        for (ColumnMetadata column : tableMetadata.getClusteringColumns()) {
+            Cell cell = change.getCell(column.getName());
+            if (cell.getAsObject() == null) {
+                break;
+            }
+            columns.add(column.getName());
+            values.add(driver3FromLibraryTranslator.translate(cell));
+        }
+        // An empty prefix represents an unbounded end of the partition.
+        if (columns.isEmpty()) {
+            return;
+        }
+        if (isStart) {
+            builder.where(inclusive ? gte(columns, values) : gt(columns, values));
+        } else {
+            builder.where(inclusive ? lte(columns, values) : lt(columns, values));
+        }
     }
 
     public RangeDeleteEndOperationHandler(Session session, TableMetadata tableMetadata, Driver3FromLibraryTranslator driver3FromLibraryTranslator,
