@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.google.common.base.Preconditions;
+import com.google.common.util.concurrent.Uninterruptibles;
 import com.scylladb.cdc.cql.CQLConfiguration;
 import com.scylladb.cdc.cql.MasterCQL;
 import com.scylladb.cdc.cql.WorkerCQL;
@@ -73,19 +74,64 @@ public final class CDCConsumer implements AutoCloseable {
         return validationResult;
     }
 
+    /**
+     * Stops the master, stops the workers, and closes the driver session.
+     *
+     * <p>If interrupted while joining the master, waits for the master to exit before
+     * stopping workers so that it cannot create new workers after cleanup. This wait
+     * has no timeout: user state stores and CQL providers must allow the master to exit.
+     * Worker shutdown also waits without a timeout unless interrupted. An interrupt
+     * requests immediate shutdown of the worker executor, without cancelling pending
+     * asynchronous consumer futures. Session cleanup is always attempted.
+     *
+     * @throws InterruptedException after cleanup if a termination wait is interrupted
+     *         and no earlier shutdown failure takes precedence
+     */
     public void stop() throws InterruptedException {
-        if (master != null) {
-            master.finish();
-        }
-        master = null;
-        if (transport != null) {
-            transport.stop();
-        }
-        if (session != null) {
-            session.close();
+        Throwable failure = null;
+        try {
+            if (master != null) {
+                try {
+                    master.finish();
+                } catch (InterruptedException e) {
+                    // The master must exit before stopping the workers it can create.
+                    Uninterruptibles.joinUninterruptibly(master);
+                    throw e;
+                }
+            }
+        } catch (InterruptedException | RuntimeException | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            master = null;
+            try {
+                transport.stop();
+            } catch (InterruptedException | RuntimeException | Error e) {
+                if (failure == null) {
+                    failure = e;
+                    throw e;
+                }
+                failure.addSuppressed(e);
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            } finally {
+                try {
+                    session.close();
+                } catch (RuntimeException | Error e) {
+                    if (failure == null) {
+                        throw e;
+                    }
+                    failure.addSuppressed(e);
+                }
+            }
         }
     }
 
+    /**
+     * Stops this consumer with the shutdown and interruption behavior of {@link #stop()}.
+     * @throws InterruptedException as described by {@link #stop()}
+     */
     @Override
     public void close() throws InterruptedException {
         this.stop();
