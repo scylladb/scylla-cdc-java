@@ -624,6 +624,23 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
 
       @ParameterizedTest
       @EnumSource(value = Mode.class)
+      public void testUntouchedUdt(Mode mode) {
+            TestData data = new TestData(
+                  "untouchedUdt",
+                  new Schema("ks", "tbl_untouched_udt",
+                        "CREATE TABLE ks.tbl_untouched_udt (pk text, ck int, u ks.udt_simple, v int, PRIMARY KEY (pk, ck))"),
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, u, v) VALUES ('udt', 1, {a: 2, b: 3, c: 'keep'}, 0)",
+                        "UPDATE %s SET v = 1 WHERE pk = 'udt' AND ck = 1",
+                        "UPDATE %s SET v = 2 WHERE pk = 'udt' AND ck = 2",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
       public void testUdt(Mode mode) {
             TestData data = new TestData(
                   "udt", 

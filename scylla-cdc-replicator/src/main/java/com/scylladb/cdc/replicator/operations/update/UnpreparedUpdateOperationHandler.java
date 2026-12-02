@@ -84,6 +84,9 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                     }
                 } else if (isNonFrozenUDT && !change.getIsDeleted(c.getName())) {
                     Map<String, Field> libraryUdt = change.getCell(c.getName()).getUDT();
+                    if (libraryUdt == null) {
+                        return;
+                    }
                     Set<Field> deletedElements = change.getCell(deletedElementsColumnName).getSet();
                     if (deletedElements == null) {
                         deletedElements = Collections.emptySet();
