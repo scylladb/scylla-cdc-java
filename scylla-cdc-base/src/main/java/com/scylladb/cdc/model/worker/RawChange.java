@@ -1,6 +1,7 @@
 package com.scylladb.cdc.model.worker;
 
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -241,7 +242,8 @@ public interface RawChange extends Iterable<Cell> {
     default Set<Field> getDeletedElements(ChangeSchema.ColumnDefinition columnDefinition) {
         ChangeSchema.ColumnDefinition deletedElementsColumnDefinition =
                 getSchema().getDeletedElementsColumnDefinition(columnDefinition);
-        return getCell(deletedElementsColumnDefinition).getSet();
+        Set<Field> deletedElements = getCell(deletedElementsColumnDefinition).getSet();
+        return deletedElements == null ? Collections.emptySet() : deletedElements;
     }
 
     @Deprecated
