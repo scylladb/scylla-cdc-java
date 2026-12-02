@@ -571,6 +571,51 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
 
       @ParameterizedTest
       @EnumSource(value = Mode.class)
+      public void testSetMixedChanges(Mode mode) {
+            TestData data = new TestData(
+                  "setMixedChanges",
+                  schemaSets,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, v) VALUES ('setMixedChanges', 1, {1, 2, 3})",
+                        "UPDATE %s SET v = v + {4}, v = v - {2} WHERE pk = 'setMixedChanges' AND ck = 1",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testMapMixedChanges(Mode mode) {
+            TestData data = new TestData(
+                  "mapMixedChanges",
+                  schemaMaps,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, v) VALUES ('mapMixedChanges', 1, {1: 10, 2: 20, 3: 30})",
+                        "UPDATE %s SET v[4] = 40, v[2] = null WHERE pk = 'mapMixedChanges' AND ck = 1",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testListMixedChanges(Mode mode) {
+            TestData data = new TestData(
+                  "listMixedChanges",
+                  schemaLists,
+                  new String[] {
+                        "UPDATE %s SET v = v + [1, 2, 3] WHERE pk = 'listMixedChanges' AND ck = 1",
+                        "UPDATE %s SET v[0] = 4, v[1] = null WHERE pk = 'listMixedChanges' AND ck = 1",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
       public void testTupleInserts(Mode mode) {
             TestData data = new TestData(
                   "tupleInserts", 
