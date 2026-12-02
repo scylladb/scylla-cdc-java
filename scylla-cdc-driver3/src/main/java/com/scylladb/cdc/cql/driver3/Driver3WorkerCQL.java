@@ -118,6 +118,16 @@ public class Driver3WorkerCQL implements WorkerCQL {
         }
 
         protected void findNext(CompletableFuture<Optional<RawChange>> fut) {
+            try {
+                findNextRow(fut);
+            } catch (Throwable t) {
+                // This also runs from paging callbacks and multi-reader continuations.
+                fut.completeExceptionally(t);
+            }
+        }
+
+        private void findNextRow(CompletableFuture<Optional<RawChange>> fut)
+                throws Driver3SchemaFactory.UnresolvableSchemaInconsistencyException {
             if (rs.getAvailableWithoutFetching() == 0) {
                 if (rs.isFullyFetched()) {
                     fut.complete(Optional.empty());
@@ -154,17 +164,12 @@ public class Driver3WorkerCQL implements WorkerCQL {
                 // there was at most a single schema change.
                 Row row = rs.one();
                 if (shouldTryRecreateSchema) {
-                    try {
-                        int newHashcode = row.getColumnDefinitions().hashCode();
-                        if (newHashcode != lastPageColDefsHashcode || schema == null) {
-                            schema = Driver3SchemaFactory.getChangeSchema(row, session.getCluster().getMetadata());
-                            lastPageColDefsHashcode = newHashcode;
-                        }
-                        shouldTryRecreateSchema = false;
-                    } catch (Driver3SchemaFactory.UnresolvableSchemaInconsistencyException ex) {
-                        fut.completeExceptionally(ex);
-                        return;
+                    int newHashcode = row.getColumnDefinitions().hashCode();
+                    if (newHashcode != lastPageColDefsHashcode || schema == null) {
+                        schema = Driver3SchemaFactory.getChangeSchema(row, session.getCluster().getMetadata());
+                        lastPageColDefsHashcode = newHashcode;
                     }
+                    shouldTryRecreateSchema = false;
                 }
                 Driver3RawChange newChange = new Driver3RawChange(row, schema);
 
