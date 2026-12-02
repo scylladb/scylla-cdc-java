@@ -23,10 +23,11 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public class Main {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         // Parse command-line arguments.
         Namespace parsedArguments = parseArguments(args);
         Mode replicatorMode = Mode.fromString(parsedArguments.getString("mode"));
@@ -36,16 +37,26 @@ public class Main {
         startReplicator(replicatorMode, parsedArguments);
     }
 
-    private static void startReplicator(Mode mode, Namespace parsedArguments) {
+    private static void startReplicator(Mode mode, Namespace parsedArguments) throws Exception {
         String destination = parsedArguments.getString("destination");
+        try (Cluster destinationCluster = Cluster.builder().addContactPoint(destination).build()) {
+            startReplicator(mode, parsedArguments, destinationCluster,
+                    () -> sourceConsumerBuilder(parsedArguments));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (ReplicatorValidationException ex) {
+            ex.printStackTrace(System.err);
+            System.exit(1);
+        }
+    }
+
+    static void startReplicator(Mode mode, Namespace parsedArguments, Cluster destinationCluster,
+                                Supplier<CDCConsumer.Builder> sourceBuilder) throws Exception {
         String keyspace = parsedArguments.getString("keyspace");
         String tables = parsedArguments.getString("table");
         ConsistencyLevel consistencyLevel = ConsistencyLevel.valueOf(parsedArguments.getString("consistency_level").toUpperCase());
-        // Connect to the destination cluster.
-        try (Cluster destinationCluster = Cluster.builder().addContactPoint(destination).build();
-             Session destinationSession = destinationCluster.connect()) {
-
-            List<CDCConsumer> startedConsumers = new ArrayList<>();
+        try (Session destinationSession = destinationCluster.connect();
+             ConsumerResources consumers = new ConsumerResources()) {
             String[] tablesToReplicate = tables.split(",");
 
             for (String table : tablesToReplicate) {
@@ -55,38 +66,62 @@ public class Main {
                 // Start a CDCConsumer for each replicated table,
                 // which will read the RawChanges and apply them
                 // onto the destination cluster.
-                CDCConsumer consumer = sourceConsumerBuilder(parsedArguments)
+                CDCConsumer consumer = consumers.add(sourceBuilder.get()
                         .withConsumerProvider((threadId) ->
                                 new ReplicatorConsumer(mode, destinationCluster, destinationSession,
                                         keyspace, table, consistencyLevel))
                         .addTable(new TableName(keyspace, table))
                         .withWorkersCount(1)
-                        .build();
+                        .build());
 
                 Optional<Throwable> validation = consumer.validate();
                 if (validation.isPresent()) {
                     throw new ReplicatorValidationException("Validation error of the source table: " + validation.get().getMessage());
                 }
                 consumer.start();
-
-                startedConsumers.add(consumer);
             }
 
             // Wait for SIGINT and gracefully terminate CDCConsumers.
-            try {
-                CountDownLatch terminationLatch = new CountDownLatch(1);
-                Signal.handle(new Signal("INT"), signal -> terminationLatch.countDown());
-                terminationLatch.await();
+            CountDownLatch terminationLatch = new CountDownLatch(1);
+            Signal.handle(new Signal("INT"), signal -> terminationLatch.countDown());
+            terminationLatch.await();
+        }
+    }
 
-                for (CDCConsumer consumer : startedConsumers) {
-                    consumer.stop();
+    // Close consumers before their destination session.
+    static final class ConsumerResources implements AutoCloseable {
+        private final List<AutoCloseable> consumers = new ArrayList<>();
+
+        <T extends AutoCloseable> T add(T consumer) {
+            consumers.add(consumer);
+            return consumer;
+        }
+
+        @Override
+        public void close() throws Exception {
+            Throwable failure = null;
+            boolean interrupted = false;
+            for (int i = consumers.size() - 1; i >= 0; --i) {
+                try {
+                    consumers.get(i).close();
+                } catch (Throwable ex) {
+                    interrupted |= ex instanceof InterruptedException;
+                    if (failure == null) {
+                        failure = ex;
+                    } else if (failure != ex) {
+                        failure.addSuppressed(ex);
+                    }
                 }
-            } catch (InterruptedException e) {
-                // Ignore exception.
             }
-        } catch (ReplicatorValidationException ex) {
-            System.err.println(ex.getMessage());
-            System.exit(1);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (failure instanceof Exception) {
+                throw (Exception) failure;
+            }
+            if (failure != null) {
+                throw (Error) failure;
+            }
         }
     }
 
