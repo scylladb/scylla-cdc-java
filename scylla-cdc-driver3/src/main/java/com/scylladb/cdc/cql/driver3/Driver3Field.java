@@ -50,9 +50,11 @@ public class Driver3Field implements Field {
 
     @Override
     public String toString() {
-        if (value != null && value instanceof ByteBuffer) {
-            byte[] valueArray = ((ByteBuffer) value).array();
-            return BaseEncoding.base16().encode(valueArray, 0, valueArray.length);
+        if (value instanceof ByteBuffer) {
+            ByteBuffer buffer = ((ByteBuffer) value).duplicate();
+            byte[] valueArray = new byte[buffer.remaining()];
+            buffer.get(valueArray);
+            return BaseEncoding.base16().encode(valueArray);
         }
         return Objects.toString(value);
     }
