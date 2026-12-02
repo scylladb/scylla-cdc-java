@@ -127,7 +127,11 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                             op = set(c.getName(), list);
                         }
                     } else {
-                        op = set(c.getName(), driver3FromLibraryTranslator.translate(change.getCell(c.getName())));
+                        Object value = driver3FromLibraryTranslator.translate(change.getCell(c.getName()));
+                        if (value == null && !change.getIsDeleted(c.getName())) {
+                            return;
+                        }
+                        op = set(c.getName(), value);
                     }
                 }
                 builder.with(op);
