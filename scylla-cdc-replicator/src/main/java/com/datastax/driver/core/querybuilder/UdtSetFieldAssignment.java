@@ -17,7 +17,7 @@ public class UdtSetFieldAssignment extends Assignment.SetAssignment {
     @Override
     void appendTo(StringBuilder sb, List<Object> variables, CodecRegistry codecRegistry) {
         Utils.appendName(this.name, codecRegistry, sb).append('.');
-        sb.append(this.field);
+        sb.append(QueryBuilder.quote(this.field));
         sb.append("=");
         Utils.appendValue(this.value, codecRegistry, sb, variables);
     }

@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 
 import com.datastax.driver.core.Duration;
 import com.datastax.driver.core.LocalDate;
+import com.datastax.driver.core.Metadata;
 import com.datastax.driver.core.TupleValue;
 import com.datastax.driver.core.UDTValue;
 import com.scylladb.cdc.cql.driver3.Driver3Field;
@@ -79,7 +80,7 @@ public class Driver3ToLibraryTranslator {
 
             Map<String, Field> translatedMap = new LinkedHashMap<>();
             for (Map.Entry<String, ChangeSchema.DataType> entry : dataType.getUdtType().getFields().entrySet()) {
-                Object translatedObject = translate(driverUDT.getObject(entry.getKey()), entry.getValue());
+                Object translatedObject = translate(driverUDT.getObject(Metadata.quote(entry.getKey())), entry.getValue());
                 Field field = new Driver3Field(entry.getValue(), translatedObject);
                 translatedMap.put(entry.getKey(), field);
             }
