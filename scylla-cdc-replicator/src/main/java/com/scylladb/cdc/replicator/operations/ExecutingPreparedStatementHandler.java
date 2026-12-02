@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -68,18 +67,12 @@ public abstract class ExecutingPreparedStatementHandler extends ExecutingStateme
             } else {
                 ColumnMetadata meta = table.getColumn(cd.getColumnName());
                 if (meta.getType().getName() == DataType.Name.LIST && !meta.getType().isFrozen()) {
-                    TreeMap<UUID, Object> sorted = new TreeMap<>();
                     Map<UUID, Object> cMap = (Map<UUID, Object>) driver3FromLibraryTranslator.translate(c.getCell(cd.getColumnName()));
                     if (cMap == null) {
                         stmt.setToNull(cd.getColumnName());
                     } else {
-                        for (Map.Entry<UUID, Object> e : cMap.entrySet()) {
-                            sorted.put(e.getKey(), e.getValue());
-                        }
-                        List<Object> list = new ArrayList<>();
-                        for (Map.Entry<UUID, Object> e : sorted.entrySet()) {
-                            list.add(e.getValue());
-                        }
+                        // The CDC map retains Scylla's timeuuid order for list elements.
+                        List<Object> list = new ArrayList<>(cMap.values());
                         stmt.setList(cd.getColumnName(), list);
                     }
                 } else {
