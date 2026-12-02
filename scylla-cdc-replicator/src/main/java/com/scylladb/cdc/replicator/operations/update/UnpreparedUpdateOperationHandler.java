@@ -55,33 +55,33 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                 if (isNonFrozenCollection && !change.getIsDeleted(c.getName())) {
                     if (change.getAsObject(deletedElementsColumnName) != null) {
                         if (c.getType().getName() == DataType.Name.SET) {
-                            op = removeAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(deletedElementsColumnName)));
+                            builder.with(removeAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(deletedElementsColumnName))));
                         } else if (c.getType().getName() == DataType.Name.MAP) {
-                            op = removeAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(deletedElementsColumnName)));
+                            builder.with(removeAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(deletedElementsColumnName))));
                         } else if (c.getType().getName() == DataType.Name.LIST) {
                             Set<UUID> cSet = (Set<UUID>) driver3FromLibraryTranslator.translate(change.getCell(deletedElementsColumnName));
                             for (UUID key : cSet) {
                                 builder.with(new ListSetIdxTimeUUIDAssignment(c.getName(), key, null));
                             }
-                            return;
                         } else {
                             throw new IllegalStateException();
                         }
-                    } else {
+                    }
+                    if (change.getAsObject(c.getName()) != null) {
                         if (c.getType().getName() == DataType.Name.SET) {
-                            op = addAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(c.getName())));
+                            builder.with(addAll(c.getName(), (Set) driver3FromLibraryTranslator.translate(change.getCell(c.getName()))));
                         } else if (c.getType().getName() == DataType.Name.MAP) {
-                            op = putAll(c.getName(), (Map) driver3FromLibraryTranslator.translate(change.getCell(c.getName())));
+                            builder.with(putAll(c.getName(), (Map) driver3FromLibraryTranslator.translate(change.getCell(c.getName()))));
                         } else if (c.getType().getName() == DataType.Name.LIST) {
                             Map<UUID, Object> cMap = (Map<UUID, Object>) driver3FromLibraryTranslator.translate(change.getCell(c.getName()));
                             for (Map.Entry<UUID, Object> e : cMap.entrySet()) {
                                 builder.with(new ListSetIdxTimeUUIDAssignment(c.getName(), e.getKey(), e.getValue()));
                             }
-                            return;
                         } else {
                             throw new IllegalStateException();
                         }
                     }
+                    return;
                 } else if (isNonFrozenUDT && !change.getIsDeleted(c.getName())) {
                     Map<String, Field> libraryUdt = change.getCell(c.getName()).getUDT();
                     Set<Field> deletedElements = change.getCell(deletedElementsColumnName).getSet();
