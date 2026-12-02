@@ -73,6 +73,9 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                             builder.with(putAll(c.getName(), (Map) driver3FromLibraryTranslator.translate(change.getCell(c.getName()))));
                         } else if (c.getType().getName() == DataType.Name.LIST) {
                             Map<UUID, Object> cMap = (Map<UUID, Object>) driver3FromLibraryTranslator.translate(change.getCell(c.getName()));
+                            if (cMap == null) {
+                                return;
+                            }
                             for (Map.Entry<UUID, Object> e : cMap.entrySet()) {
                                 builder.with(new ListSetIdxTimeUUIDAssignment(c.getName(), e.getKey(), e.getValue()));
                             }
@@ -83,6 +86,9 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                     return;
                 } else if (isNonFrozenUDT && !change.getIsDeleted(c.getName())) {
                     Map<String, Field> libraryUdt = change.getCell(c.getName()).getUDT();
+                    if (libraryUdt == null) {
+                        return;
+                    }
                     Set<Field> deletedElements = change.getCell(deletedElementsColumnName).getSet();
                     if (deletedElements == null) {
                         deletedElements = Collections.emptySet();
@@ -113,7 +119,11 @@ public class UnpreparedUpdateOperationHandler extends ExecutingStatementHandler 
                             op = set(c.getName(), list);
                         }
                     } else {
-                        op = set(c.getName(), driver3FromLibraryTranslator.translate(change.getCell(c.getName())));
+                        Object value = driver3FromLibraryTranslator.translate(change.getCell(c.getName()));
+                        if (value == null && !change.getIsDeleted(c.getName())) {
+                            return;
+                        }
+                        op = set(c.getName(), value);
                     }
                 }
                 builder.with(op);

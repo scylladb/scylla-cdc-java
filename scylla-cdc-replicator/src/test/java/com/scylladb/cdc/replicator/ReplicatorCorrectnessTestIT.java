@@ -257,6 +257,18 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
             "CREATE TABLE ks.tbl_udts (pk text, ck int, v ks.udt_simple, PRIMARY KEY (pk, ck))"
       );
 
+      private static final Schema schemaUntouchedUdt = new Schema(
+            "ks",
+            "tbl_untouched_udt",
+            "CREATE TABLE ks.tbl_untouched_udt (pk text, ck int, u ks.udt_simple, v int, w int, f frozen<list<int>>, fu frozen<ks.udt_simple>, PRIMARY KEY (pk, ck))"
+      );
+
+      private static final Schema schemaUntouchedList = new Schema(
+            "ks",
+            "tbl_untouched_list",
+            "CREATE TABLE ks.tbl_untouched_list (pk text, ck int, l list<int>, v int, w int, f frozen<list<int>>, fu frozen<ks.udt_simple>, PRIMARY KEY (pk, ck))"
+      );
+
       @ParameterizedTest
       @EnumSource(value = Mode.class)
       public void testSimpleInserts(Mode mode) {
@@ -774,6 +786,42 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
                         "UPDATE %s SET v = null WHERE pk = 'tuplesInTuplesInTuples' AND ck = 2",
                         "UPDATE %s SET v = (null, 123) WHERE pk = 'tuplesInTuplesInTuples' AND ck = 3",
                         "UPDATE %s SET v = ((null, 'xyz'), 321) WHERE pk = 'tuplesInTuplesInTuples' AND ck = 4",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testUntouchedUdt(Mode mode) {
+            TestData data = new TestData(
+                  "untouchedUdt",
+                  schemaUntouchedUdt,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, u, v, w, f, fu) VALUES ('untouchedUdt', 1, {a: 2, b: 3, c: 'keep'}, 0, 5, [6, 7], {a: 8, b: 9, c: 'keep frozen'})",
+                        "UPDATE %s SET v = 1 WHERE pk = 'untouchedUdt' AND ck = 1",
+                        "UPDATE %s SET v = 2 WHERE pk = 'untouchedUdt' AND ck = 2",
+                        "INSERT INTO %s (pk, ck, u, v, w, f, fu) VALUES ('untouchedUdt', 3, {a: 2, b: 3, c: 'keep'}, 3, 5, [6, 7], {a: 8, b: 9, c: 'delete frozen'})",
+                        "UPDATE %s SET w = null, f = null, fu = null WHERE pk = 'untouchedUdt' AND ck = 3",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testUntouchedList(Mode mode) {
+            TestData data = new TestData(
+                  "untouchedList",
+                  schemaUntouchedList,
+                  new String[] {
+                        "INSERT INTO %s (pk, ck, l, v, w, f, fu) VALUES ('untouchedList', 1, [2, 3], 0, 5, [6, 7], {a: 8, b: 9, c: 'keep frozen'})",
+                        "UPDATE %s SET v = 1 WHERE pk = 'untouchedList' AND ck = 1",
+                        "UPDATE %s SET v = 2 WHERE pk = 'untouchedList' AND ck = 2",
+                        "INSERT INTO %s (pk, ck, l, v, w, f, fu) VALUES ('untouchedList', 3, [2, 3], 3, 5, [6, 7], {a: 8, b: 9, c: 'delete frozen'})",
+                        "UPDATE %s SET w = null, f = null, fu = null WHERE pk = 'untouchedList' AND ck = 3",
                   }
             );
 
