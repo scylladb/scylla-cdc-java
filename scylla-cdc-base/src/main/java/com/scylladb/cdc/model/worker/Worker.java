@@ -592,7 +592,10 @@ public final class Worker {
                 }
             } while (!shouldStop() && !executorService.isTerminated());
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             logger.atWarning().log("Worker interrupted");
+        } finally {
+            stop();
         }
     }
 
