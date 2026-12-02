@@ -205,9 +205,8 @@ public class Driver3Session implements AutoCloseable {
     }
 
     private SslContext createSslContext(SslConfig sslConfig) {
-        final SslContextBuilder sslContextBuilder = SslContextBuilder.forClient();
+        final SslContextBuilder sslContextBuilder = createSslContextBuilder(sslConfig);
         System.out.println(sslConfig.getClass().getProtectionDomain().getCodeSource().getLocation());
-        sslContextBuilder.sslProvider(SslProvider.valueOf(sslConfig.sslProviderString));
         if (sslConfig.trustStorePath != null) {
             final KeyStore trustKeyStore = createKeyStore(sslConfig.trustStorePath, sslConfig.trustStorePassword);
 
@@ -265,6 +264,14 @@ public class Driver3Session implements AutoCloseable {
             throw new RuntimeException(e);
         }
         return context;
+    }
+
+    static SslContextBuilder createSslContextBuilder(SslConfig sslConfig) {
+        SslContextBuilder builder = SslContextBuilder.forClient();
+        if (sslConfig.sslProviderString != null) {
+            builder.sslProvider(SslProvider.valueOf(sslConfig.sslProviderString));
+        }
+        return builder;
     }
 
     private KeyStore createKeyStore(String path, String password) {
