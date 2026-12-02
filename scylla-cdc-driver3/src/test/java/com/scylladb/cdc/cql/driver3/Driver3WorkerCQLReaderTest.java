@@ -91,7 +91,7 @@ class Driver3WorkerCQLReaderTest {
 
     @Test
     void fetchedPageSchemaFailureCompletesFuture() {
-        when(metadata.getKeyspace("ks")).thenThrow(failure);
+        when(metadata.getKeyspace(Metadata.quote("ks"))).thenThrow(failure);
         SettableFuture<ResultSet> page = SettableFuture.create();
         ResultSet initial = mock(ResultSet.class);
         when(initial.fetchMoreResults()).thenReturn(page);
@@ -214,8 +214,8 @@ class Driver3WorkerCQLReaderTest {
     /** Makes {@code ks.t} a known base table without columns. */
     private void knowBaseTable() {
         KeyspaceMetadata keyspace = mock(KeyspaceMetadata.class);
-        when(keyspace.getTable("t")).thenReturn(mock(TableMetadata.class));
-        when(metadata.getKeyspace("ks")).thenReturn(keyspace);
+        when(keyspace.getTable(Metadata.quote("t"))).thenReturn(mock(TableMetadata.class));
+        when(metadata.getKeyspace(Metadata.quote("ks"))).thenReturn(keyspace);
     }
 
     /** Returns a CDC log row of {@code ks.t} with only the stream ID and the time. */
