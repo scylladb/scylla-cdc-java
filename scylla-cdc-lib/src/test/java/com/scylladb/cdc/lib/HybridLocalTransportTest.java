@@ -11,30 +11,43 @@ import com.scylladb.cdc.model.master.GenerationMetadata;
 import com.scylladb.cdc.model.master.HybridCDCMetadataModel;
 import com.scylladb.cdc.model.master.Master;
 import com.scylladb.cdc.model.master.MasterConfiguration;
+import com.scylladb.cdc.model.worker.ChangeId;
+import com.scylladb.cdc.model.worker.ChangeSchema;
+import com.scylladb.cdc.model.worker.ChangeTime;
+import com.scylladb.cdc.model.worker.RawChange;
 import com.scylladb.cdc.model.worker.Task;
+import com.scylladb.cdc.model.worker.TaskAndRawChangeConsumer;
 import com.scylladb.cdc.model.worker.TaskState;
 import com.scylladb.cdc.model.worker.WorkerConfiguration;
+import com.scylladb.cdc.model.worker.cql.Cell;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -136,17 +149,74 @@ class HybridLocalTransportTest {
         assertTrue(store.ops.stream().noneMatch(op -> op.startsWith("delete")), () -> "deleted: " + store.ops);
     }
 
+    // Real changes: none from T_s on may arrive before the slow last one before T_s is done.
+    @Test
+    void migratedTableDeliversItsVnodeChangesBeforeItsTabletChanges() throws Exception {
+        cql.usesTablets.put(MIGRATED, true);
+        cql.listings.put(MIGRATED, timestamps(EPOCH, ts(T_S)));
+        cql.tableSets.put(MIGRATED, Collections.singletonList(S1));
+        List<FakeChange> changes = Arrays.asList(
+                new FakeChange(MIGRATED, G1, 0, G1_START + 10_000L),
+                new FakeChange(MIGRATED, G1, 1, G1_START + 40_000L),
+                new FakeChange(MIGRATED, G1, 0, T_S - 1),
+                new FakeChange(MIGRATED, S1, 0, T_S),
+                new FakeChange(MIGRATED, S1, 1, T_S + 10_000L),
+                new FakeChange(BYSTANDER, G1, 0, G1_START + 5_000L),
+                new FakeChange(BYSTANDER, G1, 1, T_S + 5_000L),
+                new FakeChange(BYSTANDER, G1, 0, T_S + 40_000L));
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        TaskAndRawChangeConsumer consumer = (task, change) -> {
+            String id = eventId(task.id.getTable(), change.getId().getChangeTime().getDate().getTime());
+            events.add("received " + id);
+            CompletableFuture<Void> consumed = change.getId().getChangeTime().getDate().getTime() == T_S - 1
+                    ? CompletableFuture.runAsync(() -> { }, CompletableFuture.delayedExecutor(300, TimeUnit.MILLISECONDS))
+                    : CompletableFuture.completedFuture(null);
+            return consumed.thenRun(() -> events.add("consumed " + id));
+        };
+        // Windows up to two and a half minutes after T_s are past the confidence window.
+        transport = newTransport(WorkerConfiguration.builder()
+                .withCQL(new ChangesWorkerCQL(changes))
+                .withConsumer(consumer)
+                .withClock(Clock.fixed(Instant.ofEpochMilli(T_S + 180_000L), ZoneOffset.UTC)));
+        Master master = new Master(masterConfiguration(transport));
+        runMaster(master::run);
+
+        Set<String> expected = new HashSet<>();
+        changes.forEach(change -> expected.add("consumed " + eventId(change.table, change.millis)));
+        await("every change consumed", () -> {
+            synchronized (events) {
+                return events.containsAll(expected);
+            }
+        });
+
+        List<String> log;
+        synchronized (events) {
+            log = new ArrayList<>(events);
+        }
+        int lastVnodeConsumed = log.lastIndexOf("consumed " + eventId(MIGRATED, T_S - 1));
+        int firstTabletReceived = Math.min(log.indexOf("received " + eventId(MIGRATED, T_S)),
+                log.indexOf("received " + eventId(MIGRATED, T_S + 10_000L)));
+        assertTrue(lastVnodeConsumed < firstTabletReceived, () -> "events: " + log);
+    }
+
+    private static String eventId(TableName table, long millis) {
+        return table.keyspace + "." + table.name + "@" + millis;
+    }
+
     private LocalTransport newTransport() {
+        return newTransport(WorkerConfiguration.builder()
+                .withCQL(new PendingWorkerCQL())
+                .withConsumer(change -> CompletableFuture.completedFuture(null)));
+    }
+
+    private LocalTransport newTransport(WorkerConfiguration.Builder worker) {
         Supplier<ScheduledExecutorService> executorSupplier = () -> {
             ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
             executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
             executors.add(executor);
             return executor;
         };
-        return new LocalTransport(WorkerConfiguration.builder()
-                .withCQL(new PendingWorkerCQL())
-                .withConsumer(change -> CompletableFuture.completedFuture(null)),
-                executorSupplier, new StoreBackedTaskStateBackend(store));
+        return new LocalTransport(worker, executorSupplier, new StoreBackedTaskStateBackend(store));
     }
 
     private MasterConfiguration masterConfiguration(LocalTransport transport) {
@@ -293,6 +363,98 @@ class HybridLocalTransportTest {
                 result.completeExceptionally(new IllegalStateException("No generation " + id));
             }
             return result;
+        }
+    }
+
+    /** A change of one table in one stream of a generation; only what the worker reads of it. */
+    private static final class FakeChange implements RawChange {
+        final TableName table;
+        final long millis;
+        private final ChangeId id;
+
+        FakeChange(TableName table, GenerationMetadata generation, int streamIndex, long millis) {
+            this.table = table;
+            this.millis = millis;
+            StreamId stream = new ArrayList<>(generation.getStreams()).get(streamIndex);
+            this.id = new ChangeId(stream, new ChangeTime(timeUuid(millis)));
+        }
+
+        @Override
+        public ChangeId getId() {
+            return id;
+        }
+
+        @Override
+        public boolean isEndOfBatch() {
+            return true;
+        }
+
+        @Override
+        public ChangeSchema getSchema() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Object getAsObject(ChangeSchema.ColumnDefinition c) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Cell getCell(ChangeSchema.ColumnDefinition c) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isNull(ChangeSchema.ColumnDefinition c) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ByteBuffer getAsUnsafeBytes(ChangeSchema.ColumnDefinition columnDefinition) {
+            throw new UnsupportedOperationException();
+        }
+
+        // A version 1 UUID in the middle of the millisecond, as TimeUUID.middleOf builds it.
+        private static UUID timeUuid(long millis) {
+            long time = millis * 10_000L + 0x01B21DD213814000L + 5_000L;
+            long msb = ((time & 0xFFFFFFFFL) << 32) | ((time & 0xFFFF00000000L) >>> 16)
+                    | ((time & 0x0FFF000000000000L) >>> 48) | 0x1000L;
+            return new UUID(msb, 0L);
+        }
+    }
+
+    /** Reads the changes of the task's table and streams in the task's window, after its cursor. */
+    private static final class ChangesWorkerCQL implements WorkerCQL {
+        private final List<FakeChange> changes;
+
+        ChangesWorkerCQL(List<FakeChange> changes) {
+            this.changes = changes;
+        }
+
+        @Override
+        public void prepare(Set<TableName> tables) {
+        }
+
+        @Override
+        public CompletableFuture<Reader> createReader(Task task) {
+            long start = task.state.getWindowStartTimestamp().toDate().getTime();
+            long end = task.state.getWindowEndTimestamp().toDate().getTime();
+            Optional<ChangeId> cursor = task.state.getLastConsumedChangeId();
+            Iterator<RawChange> found = changes.stream()
+                    .filter(change -> change.table.equals(task.id.getTable())
+                            && task.streams.contains(change.getId().getStreamId())
+                            && change.millis >= start && change.millis < end
+                            && (!cursor.isPresent() || change.getId().compareTo(cursor.get()) > 0))
+                    .sorted(Comparator.comparing(FakeChange::getId))
+                    .map(change -> (RawChange) change)
+                    .iterator();
+            return CompletableFuture.completedFuture(() -> CompletableFuture.completedFuture(
+                    found.hasNext() ? Optional.of(found.next()) : Optional.empty()));
+        }
+
+        @Override
+        public CompletableFuture<Optional<Long>> fetchTableTTL(TableName tableName) {
+            return CompletableFuture.completedFuture(Optional.empty());
         }
     }
 
