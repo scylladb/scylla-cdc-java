@@ -164,7 +164,7 @@ public class Main {
         System.out.println("├────────────────────────────────────────────────────────┤");
     }
 
-    private static void prettyPrintCell(String columnName, ChangeSchema.ColumnKind baseTableColumnKind, ChangeSchema.DataType logDataType, Object cellValue, boolean isLast) {
+    static void prettyPrintCell(String columnName, ChangeSchema.ColumnKind baseTableColumnKind, ChangeSchema.DataType logDataType, Object cellValue, boolean isLast) {
         prettyPrintField(columnName + ":", Objects.toString(cellValue));
         prettyPrintField(columnName + " (schema):", columnName + ", " + logDataType.toString() + ", " + baseTableColumnKind.name());
         if (!isLast) {
@@ -178,6 +178,10 @@ public class Main {
     }
 
     private static void prettyPrintField(String fieldName, String fieldValue) {
+        if (fieldName.length() > 50) {
+            fieldName = fieldName.substring(0, 47) + "...";
+        }
+
         System.out.print("│ " + fieldName + " ");
 
         int leftSpace = 53 - fieldName.length();
