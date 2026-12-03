@@ -1,6 +1,7 @@
 package com.scylladb.cdc.model.master;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -100,10 +101,14 @@ public class GenerationBasedCDCMetadataModel implements CDCMetadataModel {
     }
 
     private GroupedTasks createTasks(GenerationMetadata generation) {
+        return createTasks(generation, masterConfiguration.tables);
+    }
+
+    static GroupedTasks createTasks(GenerationMetadata generation, Collection<TableName> tables) {
         SortedSet<StreamId> streams = generation.getStreams();
         Map<TaskId, SortedSet<StreamId>> tasks = new HashMap<>();
         for (StreamId s : streams) {
-            for (TableName t : masterConfiguration.tables) {
+            for (TableName t : tables) {
                 TaskId taskId = new TaskId(generation.getId(), s.getVNodeId(), t);
                 tasks.computeIfAbsent(taskId, id -> new TreeSet<>()).add(s);
             }
