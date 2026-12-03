@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import com.google.common.base.Preconditions;
 import com.google.common.flogger.FluentLogger;
@@ -27,9 +28,21 @@ public class GenerationBasedCDCMetadataModel implements CDCMetadataModel {
     private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
     private final MasterConfiguration masterConfiguration;
+    private final boolean returnWhenTableListed;
 
     public GenerationBasedCDCMetadataModel(MasterConfiguration masterConfiguration) {
+        this(masterConfiguration, false);
+    }
+
+    /**
+     * With {@code returnWhenTableListed}, {@link #runMasterLoop()} returns once one of the tables is
+     * listed in {@code system.cdc_timestamps}, which happens when its keyspace has been migrated to
+     * tablets: from then on, the tables have to be read each on its own. Only tables whose keyspace
+     * the driver reports as using tablets are looked up.
+     */
+    GenerationBasedCDCMetadataModel(MasterConfiguration masterConfiguration, boolean returnWhenTableListed) {
         this.masterConfiguration = Preconditions.checkNotNull(masterConfiguration);
+        this.returnWhenTableListed = returnWhenTableListed;
     }
 
     private GenerationId getGenerationId(Optional<GenerationId> storedGenerationId)
@@ -148,7 +161,29 @@ public class GenerationBasedCDCMetadataModel implements CDCMetadataModel {
                 if (!generation.isClosed()) {
                     generation = refreshEnd(generation);
                 }
+                if (returnWhenTableListed && anyTableListed()) {
+                    return;
+                }
             }
         }
+    }
+
+    private boolean anyTableListed() throws InterruptedException {
+        for (TableName table : masterConfiguration.tables) {
+            if (!HybridTableController.mayBeListed(masterConfiguration.cql, table)) {
+                continue;
+            }
+            try {
+                if (!masterConfiguration.cql.fetchTableGenerationTimestamps(table).get().isEmpty()) {
+                    logger.atInfo().log("Table %s is listed in system.cdc_timestamps: its keyspace was "
+                            + "migrated to tablets. Will read every table on its own.", table);
+                    return true;
+                }
+            } catch (ExecutionException e) {
+                logger.atFine().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
+                        "Could not fetch the CDC timestamps of table %s.", table);
+            }
+        }
+        return false;
     }
 }
