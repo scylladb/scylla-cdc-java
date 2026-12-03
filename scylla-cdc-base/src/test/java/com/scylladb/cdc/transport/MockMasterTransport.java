@@ -10,9 +10,11 @@ import com.scylladb.cdc.model.master.GenerationMetadata;
 import org.awaitility.core.ConditionFactory;
 
 import java.time.temporal.ChronoUnit;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,11 +38,40 @@ public class MockMasterTransport implements MasterTransport {
     private final Map<TableName, List<Set<TaskId>>> supersededPerTableInvocations = new ConcurrentHashMap<>();
 
     private final AtomicInteger areTasksFullyConsumedUntilCount = new AtomicInteger(0);
+    private final List<Map.Entry<Set<TaskId>, Timestamp>> areTasksFullyConsumedUntilInvocations =
+            Collections.synchronizedList(new ArrayList<>());
+
+    // Overrides currentFullyConsumedTimestamp for the tasks of a table.
+    private final Map<TableName, Timestamp> tableFullyConsumedTimestamps = new ConcurrentHashMap<>();
 
     private final AtomicInteger stopWorkersCount = new AtomicInteger(0);
 
+    private volatile boolean supportsPerTableVnodeTasks = false;
+
+    // As in the real backends, an empty set of tasks is fully consumed.
+    private volatile boolean emptyTaskSetsFullyConsumed = true;
+
     public void setCurrentFullyConsumedTimestamp(Timestamp newTimestamp) {
         currentFullyConsumedTimestamp = Preconditions.checkNotNull(newTimestamp);
+    }
+
+    public void setTableFullyConsumedTimestamp(TableName tableName, Timestamp timestamp) {
+        tableFullyConsumedTimestamps.put(tableName, Preconditions.checkNotNull(timestamp));
+    }
+
+    public void setSupportsPerTableVnodeTasks(boolean supportsPerTableVnodeTasks) {
+        this.supportsPerTableVnodeTasks = supportsPerTableVnodeTasks;
+    }
+
+    // When false, an empty set of tasks is consumed up to the current fully consumed timestamp.
+    public void setEmptyTaskSetsFullyConsumed(boolean emptyTaskSetsFullyConsumed) {
+        this.emptyTaskSetsFullyConsumed = emptyTaskSetsFullyConsumed;
+    }
+
+    public List<Map.Entry<Set<TaskId>, Timestamp>> getAreTasksFullyConsumedUntilInvocations() {
+        synchronized (areTasksFullyConsumedUntilInvocations) {
+            return new ArrayList<>(areTasksFullyConsumedUntilInvocations);
+        }
     }
 
     public void setGenerationFullyConsumed(GenerationMetadata generation) {
@@ -110,8 +141,13 @@ public class MockMasterTransport implements MasterTransport {
 
     @Override
     public boolean areTasksFullyConsumedUntil(Set<TaskId> tasks, Timestamp until) {
+        areTasksFullyConsumedUntilInvocations.add(new AbstractMap.SimpleImmutableEntry<>(new HashSet<>(tasks), until));
         areTasksFullyConsumedUntilCount.incrementAndGet();
-        return until.compareTo(currentFullyConsumedTimestamp) < 0;
+        if (tasks.isEmpty() && !emptyTaskSetsFullyConsumed) {
+            return until.compareTo(currentFullyConsumedTimestamp) < 0;
+        }
+        return tasks.stream().allMatch(task -> until.compareTo(
+                tableFullyConsumedTimestamps.getOrDefault(task.getTable(), currentFullyConsumedTimestamp)) < 0);
     }
 
     @Override
@@ -158,6 +194,11 @@ public class MockMasterTransport implements MasterTransport {
     @Override
     public void stopWorkers() throws InterruptedException {
         stopWorkersCount.incrementAndGet();
+    }
+
+    @Override
+    public boolean supportsPerTableVnodeTasks() {
+        return supportsPerTableVnodeTasks;
     }
 
 }
