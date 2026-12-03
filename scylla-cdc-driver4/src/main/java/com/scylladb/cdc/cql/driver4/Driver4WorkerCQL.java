@@ -129,27 +129,9 @@ public class Driver4WorkerCQL implements WorkerCQL {
         }
 
         protected void findNext(CompletableFuture<Optional<RawChange>> fut) {
-            if (rs.remaining() == 0) {
-                if (!rs.hasMorePages()) {
-                    fut.complete(Optional.empty());
-                } else {
-                    shouldTryRecreateSchema = true;
-                    rs.fetchNextPage().whenComplete((result, t) -> {
-                        // A throw here would fail only the discarded stage and leave fut pending.
-                        try {
-                            if (t != null) {
-                                fut.completeExceptionally(t);
-                            } else {
-                                // There's no guarantee what thread will run this
-                                rs = result;
-                                findNext(fut);
-                            }
-                        } catch (Throwable ex) {
-                            fut.completeExceptionally(ex);
-                        }
-                    });
-                }
-            } else {
+            // A loop, not recursion: each skipped row would add a stack frame, and a long run of them
+            // in one page would overflow the stack.
+            while (rs.remaining() > 0) {
                 // The schema of the rows may change between pages. Like 3.x, assume at most one schema
                 // change between preparing the CDC log query and reading the base table schema now.
                 Row row = rs.one();
@@ -173,9 +155,27 @@ public class Driver4WorkerCQL implements WorkerCQL {
                 // Read the entire window and skip the rows up to lastChangeId, if any.
                 if (!lastChangeId.isPresent() || newChange.getId().compareTo(lastChangeId.get()) > 0) {
                     fut.complete(Optional.of(newChange));
-                } else {
-                    findNext(fut);
+                    return;
                 }
+            }
+            if (!rs.hasMorePages()) {
+                fut.complete(Optional.empty());
+            } else {
+                shouldTryRecreateSchema = true;
+                rs.fetchNextPage().whenComplete((result, t) -> {
+                    // A throw here would fail only the discarded stage and leave fut pending.
+                    try {
+                        if (t != null) {
+                            fut.completeExceptionally(t);
+                        } else {
+                            // There's no guarantee what thread will run this
+                            rs = result;
+                            findNext(fut);
+                        }
+                    } catch (Throwable ex) {
+                        fut.completeExceptionally(ex);
+                    }
+                });
             }
         }
 
