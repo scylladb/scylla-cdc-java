@@ -7,6 +7,8 @@ import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,6 +28,7 @@ import com.google.common.base.Preconditions;
 import com.google.common.flogger.FluentLogger;
 import com.scylladb.cdc.cql.BaseMasterCQL;
 import com.scylladb.cdc.model.TableName;
+import com.scylladb.cdc.model.Timestamp;
 
 /**
  * Reads CDC generations and their streams with Java driver 4.x, the counterpart of
@@ -75,6 +78,8 @@ public final class Driver4MasterCQL extends BaseMasterCQL {
     private static final String FETCH_TABLE_STREAMS =
             "SELECT stream_id FROM system.cdc_streams WHERE keyspace_name = ? AND table_name = ? "
                     + "AND timestamp = ? AND stream_state = " + StreamState.CURRENT.getValue();
+    private static final String FETCH_TABLE_TIMESTAMPS =
+            "SELECT timestamp FROM system.cdc_timestamps WHERE keyspace_name = ? AND table_name = ?";
 
     private static final String FETCH_REWRITTEN = "SELECT * FROM system.cdc_local WHERE key = 'rewritten'";
     private static final String FETCH_STREAM_DESCRIPTION_TABLES =
@@ -214,6 +219,21 @@ public final class Driver4MasterCQL extends BaseMasterCQL {
                 .thenCompose(statement -> executeOne(statement.bind(
                         internalName(tableName.keyspace), internalName(tableName.name), after.toInstant())))
                 .thenApply(Driver4MasterCQL::minTimestamp);
+    }
+
+    @Override
+    public boolean supportsTableGenerationTimestamps() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<SortedSet<Timestamp>> fetchTableGenerationTimestamps(TableName tableName) {
+        return prepare(FETCH_TABLE_TIMESTAMPS)
+                .thenCompose(statement -> executeMany(statement.bind(
+                        internalName(tableName.keyspace), internalName(tableName.name))))
+                .thenApply(rows -> rows.stream()
+                        .map(row -> new Timestamp(Date.from(row.getInstant(0))))
+                        .collect(Collectors.toCollection(TreeSet::new)));
     }
 
     @Override
