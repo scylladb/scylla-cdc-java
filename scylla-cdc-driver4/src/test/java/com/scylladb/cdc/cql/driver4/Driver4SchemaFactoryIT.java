@@ -4,7 +4,6 @@ import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
-import com.datastax.oss.driver.api.core.servererrors.QueryValidationException;
 import com.datastax.oss.driver.api.core.uuid.Uuids;
 import com.google.common.collect.Lists;
 import com.scylladb.cdc.model.worker.ChangeSchema;
@@ -244,22 +243,6 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
                     new ChangeSchema.DataType.UdtType(fields, "Ks", "MyUdt"), true));
         } finally {
             driverSession.execute("DROP KEYSPACE IF EXISTS \"Ks\"");
-        }
-    }
-
-    /**
-     * Creates a keyspace without tablets, as {@code ks} is.
-     */
-    private void createVnodeKeyspace(String name) {
-        String create = "CREATE KEYSPACE " + name
-                + " WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': 1}";
-        try {
-            driverSession.execute(create + " AND tablets = {'enabled': false}");
-        } catch (QueryValidationException e) {
-            if (e.getMessage() == null || !e.getMessage().contains("Unknown property 'tablets'")) {
-                throw e;
-            }
-            driverSession.execute(create);
         }
     }
 

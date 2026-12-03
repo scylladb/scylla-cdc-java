@@ -5,7 +5,6 @@ import com.datastax.oss.driver.api.core.cql.BoundStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
-import com.datastax.oss.driver.api.core.servererrors.QueryValidationException;
 import com.datastax.oss.driver.api.core.session.Request;
 import com.datastax.oss.driver.api.core.type.reflect.GenericType;
 import com.datastax.oss.driver.internal.core.session.SessionWrapper;
@@ -153,22 +152,6 @@ public class Driver4MasterCQLIT extends BaseScyllaIntegrationTest {
     static void assertRecent(Timestamp timestamp) {
         assertTrue(timestamp.toDate().toInstant().isAfter(Instant.now().minus(Duration.ofHours(1))),
                 "the timestamp is less than an hour old: " + timestamp);
-    }
-
-    /**
-     * Creates a keyspace without tablets, as {@code ks} is.
-     */
-    private void createVnodeKeyspace(String name) {
-        String create = "CREATE KEYSPACE " + name
-                + " WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': 1}";
-        try {
-            driverSession.execute(create + " AND tablets = {'enabled': false}");
-        } catch (QueryValidationException e) {
-            if (e.getMessage() == null || !e.getMessage().contains("Unknown property 'tablets'")) {
-                throw e;
-            }
-            driverSession.execute(create);
-        }
     }
 
     private static Optional<Throwable> validate(MasterCQL masterCQL, String keyspace, String table)
