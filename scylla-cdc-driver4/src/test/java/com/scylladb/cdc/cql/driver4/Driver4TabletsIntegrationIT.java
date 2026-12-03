@@ -33,4 +33,13 @@ public class Driver4TabletsIntegrationIT extends BaseScyllaTabletsIntegrationTes
         assertEquals(ck, change.getAsObject("ck"), "ck column value should match");
         assertEquals(value, change.getAsObject("v"), "v column value should match");
     }
+
+    @Test
+    public void testMixedCaseNamesInTabletsMode() throws Exception {
+        driverSession.execute("CREATE TABLE ks.\"Events\"(pk int PRIMARY KEY) WITH cdc = {'enabled': true}");
+        driverSession.execute("INSERT INTO ks.\"Events\"(pk) VALUES (1)");
+
+        // KS folds to ks, and the quoted name is exact.
+        assertEquals(1, getFirstRawChange(new TableName("KS", "\"Events\"")).getAsObject("pk"));
+    }
 }

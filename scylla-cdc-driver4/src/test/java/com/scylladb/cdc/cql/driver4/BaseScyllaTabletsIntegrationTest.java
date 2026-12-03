@@ -1,6 +1,5 @@
 package com.scylladb.cdc.cql.driver4;
 
-import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.servererrors.QueryValidationException;
@@ -119,8 +118,8 @@ public class BaseScyllaTabletsIntegrationTest {
      * epoch to now. It does not work if that row is in a later CDC generation than the first.
      */
     protected Task getTaskWithFirstRow(TableName table) throws ExecutionException, InterruptedException, TimeoutException {
-        Row cdcRow = driverSession.execute("SELECT \"cdc$stream_id\" FROM " + CqlIdentifier.fromInternal(table.keyspace).asCql(true)
-                + "." + CqlIdentifier.fromInternal(table.name + "_scylla_cdc_log").asCql(true) + " LIMIT 1").one();
+        Row cdcRow = driverSession.execute("SELECT \"cdc$stream_id\" FROM " + BaseScyllaIntegrationTest.cdcLogTable(table)
+                + " LIMIT 1").one();
         Preconditions.checkNotNull(cdcRow, "the CDC log of %s has a row", table);
         StreamId streamId = new StreamId(cdcRow.getByteBuffer(0));
 

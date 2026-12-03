@@ -206,7 +206,7 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
         driverSession.execute("CREATE TABLE ks.\"Tbl\"(\"Pk\" int PRIMARY KEY, \"Vv\" list<int>) WITH cdc = {'enabled': true}");
         driverSession.execute("INSERT INTO ks.\"Tbl\"(\"Pk\", \"Vv\") VALUES (1, [1])");
 
-        ChangeSchema changeSchema = getFirstChangeSchema("Tbl");
+        ChangeSchema changeSchema = getFirstChangeSchema("\"Tbl\"");
 
         assertEquals(ChangeSchema.ColumnKind.PARTITION_KEY, changeSchema.getColumnDefinition("Pk").getBaseTableColumnKind());
         assertTypes(changeSchema, "Vv", new ChangeSchema.DataType(ChangeSchema.CqlType.LIST,
@@ -226,7 +226,7 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
             driverSession.execute("CREATE TABLE \"Ks\".t(pk int PRIMARY KEY, v frozen<\"MyUdt\">) WITH cdc = {'enabled': true}");
             driverSession.execute("INSERT INTO \"Ks\".t(pk) VALUES (1)");
 
-            ChangeSchema changeSchema = getFirstChangeSchema("Ks", "t");
+            ChangeSchema changeSchema = getFirstChangeSchema("\"Ks\"", "t");
 
             Map<String, ChangeSchema.DataType> fields = new LinkedHashMap<>();
             fields.put("Bb", new ChangeSchema.DataType(ChangeSchema.CqlType.INT));

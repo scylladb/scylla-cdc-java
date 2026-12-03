@@ -64,11 +64,15 @@ public class Driver4WorkerCQL implements WorkerCQL {
     }
 
     /**
-     * Returns the query 3.x builds, quoting names as its {@code Metadata.quoteIfNecessary} does.
+     * Returns the CDC log query, resolving the configured names as validation does. 3.x quotes them
+     * exactly, so no spelling of a mixed-case name passes both (#297).
      */
     @VisibleForTesting
     static String getStmt(TableName table) {
-        return "SELECT * FROM " + quoteIfNecessary(table.keyspace) + "." + quoteIfNecessary(table.name + "_scylla_cdc_log")
+        // The suffix goes on the resolved name: appended to a quoted name, it would land outside the quotes.
+        String logTable = Driver4CommonCQL.identifier(table.name).asInternal() + "_scylla_cdc_log";
+        return "SELECT * FROM " + Driver4CommonCQL.identifier(table.keyspace).asCql(true) + "."
+                + CqlIdentifier.fromInternal(logTable).asCql(true)
                 + " WHERE " + quoteIfNecessary("cdc$stream_id") + "=? AND " + quoteIfNecessary("cdc$time") + ">? AND "
                 + quoteIfNecessary("cdc$time") + "<=?;";
     }

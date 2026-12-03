@@ -84,20 +84,23 @@ public class Driver4WorkerCQLTest {
         return DefaultColumnDefinitions.valueOf(columns);
     }
 
-    // Each expected query is what 3.x QueryBuilder prints for the same table.
+    // Names resolve as validation does: unquoted letters, digits and underscores fold to lower case,
+    // a quoted name is exact, and any other name is kept as-is.
     @Test
-    public void testQueryQuotesNamesAs3x() {
+    public void testQueryResolvesNamesAsValidation() {
         assertQuery("SELECT * FROM ks.t_scylla_cdc_log WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "ks", "t");
         assertQuery("SELECT * FROM \"select\".order_scylla_cdc_log WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "select", "order");
-        assertQuery("SELECT * FROM \"Ks\".\"Tbl_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
+        assertQuery("SELECT * FROM ks.tbl_scylla_cdc_log WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "Ks", "Tbl");
+        assertQuery("SELECT * FROM \"Ks\".\"Tbl_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
+                "\"Ks\"", "\"Tbl\"");
         assertQuery("SELECT * FROM ks.\"1events_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "ks", "1events");
         assertQuery("SELECT * FROM ks.\"with space_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "ks", "with space");
-        assertQuery("SELECT * FROM ks.\"\"\"Q\"\"_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
+        assertQuery("SELECT * FROM ks.\"Q_scylla_cdc_log\" WHERE \"cdc$stream_id\"=? AND \"cdc$time\">? AND \"cdc$time\"<=?;",
                 "ks", "\"Q\"");
     }
 
