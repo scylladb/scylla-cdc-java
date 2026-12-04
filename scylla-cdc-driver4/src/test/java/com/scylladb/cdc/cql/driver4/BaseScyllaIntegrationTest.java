@@ -75,6 +75,15 @@ public class BaseScyllaIntegrationTest {
     }
 
     /**
+     * Returns the CQL name of the CDC log of {@code table}, resolving the configured names as
+     * validation does.
+     */
+    static String cdcLogTable(TableName table) {
+        return Driver4CommonCQL.identifier(table.keyspace).asCql(true) + "." + CqlIdentifier.fromInternal(
+                Driver4CommonCQL.identifier(table.name).asInternal() + "_scylla_cdc_log").asCql(true);
+    }
+
+    /**
      * Returns the {@link Driver4Session} of this test, building it on the first call.
      */
     protected Driver4Session buildLibrarySession() {
@@ -96,8 +105,7 @@ public class BaseScyllaIntegrationTest {
      * epoch to now. It does not work if that row is in a later CDC generation than the first.
      */
     protected Task getTaskWithFirstRow(TableName table) throws ExecutionException, InterruptedException, TimeoutException {
-        Row cdcRow = driverSession.execute("SELECT \"cdc$stream_id\" FROM " + CqlIdentifier.fromInternal(table.keyspace).asCql(true)
-                + "." + CqlIdentifier.fromInternal(table.name + "_scylla_cdc_log").asCql(true) + " LIMIT 1").one();
+        Row cdcRow = driverSession.execute("SELECT \"cdc$stream_id\" FROM " + cdcLogTable(table) + " LIMIT 1").one();
         Preconditions.checkNotNull(cdcRow, "the CDC log of %s has a row", table);
         StreamId streamId = new StreamId(cdcRow.getByteBuffer(0));
 

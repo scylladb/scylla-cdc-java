@@ -160,6 +160,41 @@ public class Driver4WorkerCQLIT extends BaseScyllaIntegrationTest {
         assertEquals(Arrays.asList(LocalTime.of(0, 0, 1).toNanoOfDay(), 9), values((List<?>) change.getAsObject("tup")));
     }
 
+    @Test
+    public void testQuotedNamesReadTheirTable() throws Exception {
+        driverSession.execute("DROP KEYSPACE IF EXISTS \"Ks\"");
+        createVnodeKeyspace("\"Ks\"");
+        try {
+            driverSession.execute("CREATE TABLE \"Ks\".\"Tbl\"(pk int PRIMARY KEY) WITH cdc = {'enabled': true}");
+            driverSession.execute("INSERT INTO \"Ks\".\"Tbl\"(pk) VALUES (1)");
+            TableName quoted = new TableName("\"Ks\"", "\"Tbl\"");
+
+            assertEquals(Optional.empty(), validate(quoted));
+            assertEquals(Optional.of(86400L), new Driver4WorkerCQL(buildLibrarySession()).fetchTableTTL(quoted)
+                    .get(SCYLLA_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            assertEquals(1, getFirstRawChange(quoted).getAsObject("pk"));
+            // Unquoted, the names fold to lower case, as in CQL, and name a table that does not exist.
+            assertEquals(Optional.of("Did not find table 'Ks.Tbl' in Scylla cluster."),
+                    validate(new TableName("Ks", "Tbl")).map(Throwable::getMessage));
+        } finally {
+            driverSession.execute("DROP KEYSPACE IF EXISTS \"Ks\"");
+        }
+    }
+
+    @Test
+    public void testUnquotedNamesAreCaseInsensitive() throws Exception {
+        createPagedTable();
+        driverSession.execute("INSERT INTO ks.paged (pk, ck, v) VALUES (1, 0, 0)");
+        TableName upperCase = new TableName("KS", "PAGED");
+
+        assertEquals(Optional.empty(), validate(upperCase));
+        assertEquals(0, getFirstRawChange(upperCase).getAsObject("ck"));
+    }
+
+    private Optional<Throwable> validate(TableName table) throws Exception {
+        return new Driver4MasterCQL(buildLibrarySession()).validateTable(table).get(SCYLLA_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
     private void createPagedTable() {
         driverSession.execute("CREATE TABLE ks.paged (pk int, ck int, v int, PRIMARY KEY (pk, ck)) WITH cdc = {'enabled': true}");
     }

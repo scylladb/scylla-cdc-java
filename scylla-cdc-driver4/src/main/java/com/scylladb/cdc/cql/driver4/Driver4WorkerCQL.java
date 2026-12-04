@@ -16,6 +16,7 @@ import com.datastax.oss.driver.api.core.servererrors.ReadTimeoutException;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 import com.google.common.flogger.FluentLogger;
 import com.scylladb.cdc.cql.WorkerCQL;
 import com.scylladb.cdc.model.StreamId;
@@ -26,6 +27,7 @@ import com.scylladb.cdc.model.worker.RawChange;
 import com.scylladb.cdc.model.worker.Task;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,13 +66,22 @@ public class Driver4WorkerCQL implements WorkerCQL {
     }
 
     /**
-     * Returns the query 3.x builds, quoting names as its {@code Metadata.quoteIfNecessary} does.
+     * Returns the CDC log query, resolving the configured names as validation does. 3.x quotes them
+     * exactly, so no spelling of a mixed-case name passes both (#297).
      */
     @VisibleForTesting
     static String getStmt(TableName table) {
-        return "SELECT * FROM " + quoteIfNecessary(table.keyspace) + "." + quoteIfNecessary(table.name + "_scylla_cdc_log")
+        return "SELECT * FROM " + logTable(table)
                 + " WHERE " + quoteIfNecessary("cdc$stream_id") + "=? AND " + quoteIfNecessary("cdc$time") + ">? AND "
                 + quoteIfNecessary("cdc$time") + "<=?;";
+    }
+
+    /** Returns the CDC log table the query reads, as {@code keyspace.table} in CQL. */
+    private static String logTable(TableName table) {
+        // The suffix goes on the resolved name: appended to a quoted name, it would land outside the quotes.
+        String logTable = Driver4CommonCQL.identifier(table.name).asInternal() + "_scylla_cdc_log";
+        return Driver4CommonCQL.identifier(table.keyspace).asCql(true) + "."
+                + CqlIdentifier.fromInternal(logTable).asCql(true);
     }
 
     private static String quoteIfNecessary(String name) {
@@ -82,8 +93,10 @@ public class Driver4WorkerCQL implements WorkerCQL {
                 .thenApply(stmt -> Map.entry(table, stmt));
     }
 
+    // Synchronized so that the check covers every table prepared so far.
     @Override
-    public void prepare(Set<TableName> tables) throws InterruptedException, ExecutionException {
+    public synchronized void prepare(Set<TableName> tables) throws InterruptedException, ExecutionException {
+        rejectTwoSpellingsOfOneTable(tables);
         @SuppressWarnings("unchecked")
         CompletableFuture<Map.Entry<TableName, PreparedStatement>>[] futures = tables.stream()
                 .filter(t -> !preparedStmts.containsKey(t)).map(this::prepare).toArray(CompletableFuture[]::new);
@@ -91,6 +104,24 @@ public class Driver4WorkerCQL implements WorkerCQL {
         for (CompletableFuture<Map.Entry<TableName, PreparedStatement>> f : futures) {
             Map.Entry<TableName, PreparedStatement> r = f.get();
             preparedStmts.put(r.getKey(), r.getValue());
+        }
+    }
+
+    /**
+     * Rejects two configured names of one table, such as {@code ks.t} and {@code KS.T}. Each would get
+     * its own readers, as {@link TableName} compares the raw names, so every change would be delivered twice.
+     */
+    private void rejectTwoSpellingsOfOneTable(Set<TableName> tables) {
+        Map<String, TableName> byLogTable = new HashMap<>();
+        for (TableName table : Iterables.concat(preparedStmts.keySet(), tables)) {
+            String logTable = logTable(table);
+            TableName other = byLogTable.putIfAbsent(logTable, table);
+            if (other != null && !other.equals(table)) {
+                throw new IllegalArgumentException(String.format(
+                        "Tables %s.%s and %s.%s are configured, but both name the CDC log table %s, "
+                                + "so each change would be delivered twice. Configure the table once.",
+                        other.keyspace, other.name, table.keyspace, table.name, logTable));
+            }
         }
     }
 
