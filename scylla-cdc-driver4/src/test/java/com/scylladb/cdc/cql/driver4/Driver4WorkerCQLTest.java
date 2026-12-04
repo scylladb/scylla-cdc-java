@@ -6,6 +6,7 @@ import com.datastax.oss.driver.api.core.ProtocolVersion;
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import com.datastax.oss.driver.api.core.cql.ColumnDefinition;
 import com.datastax.oss.driver.api.core.cql.ColumnDefinitions;
+import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.detach.AttachmentPoint;
 import com.datastax.oss.driver.api.core.metadata.Metadata;
@@ -32,9 +33,11 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -53,6 +56,8 @@ public class Driver4WorkerCQLTest {
     private static final int BLOB = ProtocolConstants.DataType.BLOB;
     private static final int TIMEUUID = ProtocolConstants.DataType.TIMEUUID;
     private static final byte[] STREAM_ID = new byte[16];
+    private static final String KS_T_TWICE = "Tables ks.t and KS.T are configured, but both name the CDC log "
+            + "table ks.t_scylla_cdc_log, so each change would be delivered twice. Configure the table once.";
 
     @Test
     public void testSameColumnsMatchesEqualPages() {
@@ -106,6 +111,45 @@ public class Driver4WorkerCQLTest {
 
     private static void assertQuery(String expected, String keyspace, String table) {
         assertEquals(expected, Driver4WorkerCQL.getStmt(new TableName(keyspace, table)));
+    }
+
+    @Test
+    public void testPrepareRejectsTwoSpellingsOfOneTable() {
+        List<String> prepared = new ArrayList<>();
+        Set<TableName> tables = new LinkedHashSet<>(
+                Arrays.asList(new TableName("ks", "t"), new TableName("KS", "T")));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> preparingWorker(prepared).prepare(tables));
+        assertEquals(KS_T_TWICE, e.getMessage());
+        assertEquals(Collections.emptyList(), prepared);
+    }
+
+    @Test
+    public void testPrepareRejectsASecondSpellingOfAPreparedTable() throws Exception {
+        List<String> prepared = new ArrayList<>();
+        Driver4WorkerCQL worker = preparingWorker(prepared);
+        worker.prepare(Collections.singleton(new TableName("ks", "t")));
+
+        // Tablet mode prepares each table when its tasks are added.
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> worker.prepare(Collections.singleton(new TableName("KS", "T"))));
+        assertEquals(KS_T_TWICE, e.getMessage());
+        assertEquals(Collections.singletonList(Driver4WorkerCQL.getStmt(new TableName("ks", "t"))), prepared);
+    }
+
+    @Test
+    public void testPrepareAcceptsDistinctTablesAndRepeatedNames() throws Exception {
+        List<String> prepared = new ArrayList<>();
+        Driver4WorkerCQL worker = preparingWorker(prepared);
+        TableName quoted = new TableName("ks", "\"T\"");
+        TableName unquoted = new TableName("ks", "t");
+
+        worker.prepare(new LinkedHashSet<>(Arrays.asList(quoted, unquoted)));
+        worker.prepare(Collections.singleton(unquoted));
+
+        assertEquals(Arrays.asList(Driver4WorkerCQL.getStmt(quoted), Driver4WorkerCQL.getStmt(unquoted)),
+                prepared);
     }
 
     @Test
@@ -187,6 +231,20 @@ public class Driver4WorkerCQLTest {
         Metadata metadata = fake(Metadata.class, ImmutableMap.of("getKeyspace", Optional.of(keyspace)));
         return new Driver4WorkerCQL(fake(CqlSession.class, ImmutableMap.of("getMetadata", metadata)),
                 DefaultConsistencyLevel.ONE);
+    }
+
+    /** Returns a worker whose session prepares any query, adding it to {@code prepared}, and fails otherwise. */
+    private static Driver4WorkerCQL preparingWorker(List<String> prepared) {
+        CqlSession session = (CqlSession) Proxy.newProxyInstance(CqlSession.class.getClassLoader(),
+                new Class<?>[] {CqlSession.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("prepareAsync") || !(args[0] instanceof String)) {
+                        throw new UnsupportedOperationException(method.getName());
+                    }
+                    prepared.add((String) args[0]);
+                    PreparedStatement statement = fake(PreparedStatement.class, Collections.emptyMap());
+                    return CompletableFuture.completedFuture(statement);
+                });
+        return new Driver4WorkerCQL(session, DefaultConsistencyLevel.ONE);
     }
 
     /**
