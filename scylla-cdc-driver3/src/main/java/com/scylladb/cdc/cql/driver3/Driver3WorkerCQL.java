@@ -128,27 +128,9 @@ public class Driver3WorkerCQL implements WorkerCQL {
 
         private void findNextRow(CompletableFuture<Optional<RawChange>> fut)
                 throws Driver3SchemaFactory.UnresolvableSchemaInconsistencyException {
-            if (rs.getAvailableWithoutFetching() == 0) {
-                if (rs.isFullyFetched()) {
-                    fut.complete(Optional.empty());
-                } else {
-                    shouldTryRecreateSchema = true;
-                    Futures.addCallback(rs.fetchMoreResults(), new FutureCallback<ResultSet>() {
-
-                        @Override
-                        public void onSuccess(ResultSet result) {
-                            // There's no guarantee what thread will run this
-                            rs = result;
-                            findNext(fut);
-                        }
-
-                        @Override
-                        public void onFailure(Throwable t) {
-                            fut.completeExceptionally(t);
-                        }
-                    }, MoreExecutors.directExecutor());
-                }
-            } else {
+            // A loop, not recursion: each skipped row would add stack frames, and a long run of them
+            // in one page would overflow the stack.
+            while (rs.getAvailableWithoutFetching() > 0) {
                 // Since 3.11.5.9 java driver
                 // which has both metadata id extension
                 // and mitigations that prevent setting skipMetadata
@@ -182,9 +164,27 @@ public class Driver3WorkerCQL implements WorkerCQL {
                 // the entire window.
                 if (!lastChangeId.isPresent() || newChange.getId().compareTo(lastChangeId.get()) > 0) {
                     fut.complete(Optional.of(newChange));
-                } else {
-                    findNext(fut);
+                    return;
                 }
+            }
+            if (rs.isFullyFetched()) {
+                fut.complete(Optional.empty());
+            } else {
+                shouldTryRecreateSchema = true;
+                Futures.addCallback(rs.fetchMoreResults(), new FutureCallback<ResultSet>() {
+
+                    @Override
+                    public void onSuccess(ResultSet result) {
+                        // There's no guarantee what thread will run this
+                        rs = result;
+                        findNext(fut);
+                    }
+
+                    @Override
+                    public void onFailure(Throwable t) {
+                        fut.completeExceptionally(t);
+                    }
+                }, MoreExecutors.directExecutor());
             }
         }
 
