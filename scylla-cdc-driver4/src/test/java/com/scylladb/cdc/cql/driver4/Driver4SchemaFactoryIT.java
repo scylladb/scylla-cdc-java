@@ -1,30 +1,22 @@
 package com.scylladb.cdc.cql.driver4;
 
-import com.datastax.oss.driver.api.core.CqlIdentifier;
-import com.datastax.oss.driver.api.core.CqlSession;
-import com.datastax.oss.driver.api.core.cql.PreparedStatement;
-import com.datastax.oss.driver.api.core.cql.Row;
-import com.datastax.oss.driver.api.core.uuid.Uuids;
 import com.google.common.collect.Lists;
+import com.scylladb.cdc.model.TableName;
 import com.scylladb.cdc.model.worker.ChangeSchema;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * The port of {@code Driver3SchemaFactoryIT}, building the schema from a CDC log row read by the
- * test's copy of the 3.x worker query.
+ * The port of {@code Driver3SchemaFactoryIT}.
  */
 @Tag("integration")
 public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
@@ -124,7 +116,7 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
                 Lists.newArrayList(new ChangeSchema.DataType(ChangeSchema.CqlType.INET),
                         new ChangeSchema.DataType(ChangeSchema.CqlType.INT)), true));
         assertBothTypes(changeSchema, "v4", new ChangeSchema.DataType(ChangeSchema.CqlType.UDT, myUdtType(), true));
-        // The UDT field order is part of the type.
+        // The translator reads UDT values by position, so the field order is part of the type.
         assertEquals(Arrays.asList("b", "a", "c"), new ArrayList<>(
                 changeSchema.getColumnDefinition("v4").getCdcLogDataType().getUdtType().getFields().keySet()));
         assertBothTypes(changeSchema, "v5", new ChangeSchema.DataType(ChangeSchema.CqlType.TUPLE,
@@ -268,23 +260,7 @@ public class Driver4SchemaFactoryIT extends BaseScyllaIntegrationTest {
         return getFirstChangeSchema("ks", table);
     }
 
-    /**
-     * Reads the first row of the CDC log of {@code <keyspace>.<table>} with the query the 3.x
-     * worker prepares, as the 4.x worker does not exist yet, and builds its change schema.
-     */
     private ChangeSchema getFirstChangeSchema(String keyspace, String table) throws Exception {
-        CqlSession session = buildLibrarySession().getDriverSession();
-        String cdcLog = CqlIdentifier.fromInternal(keyspace).asCql(true) + "."
-                + CqlIdentifier.fromInternal(table + "_scylla_cdc_log").asCql(true);
-        Row first = session.execute("SELECT \"cdc$stream_id\", \"cdc$time\" FROM " + cdcLog + " LIMIT 1").one();
-        assertNotNull(first, "the CDC log has a row");
-        ByteBuffer streamId = first.getByteBuffer(0);
-        UUID time = first.getUuid(1);
-
-        PreparedStatement select = session.prepare("SELECT * FROM " + cdcLog
-                + " WHERE \"cdc$stream_id\" = ? AND \"cdc$time\" > ? AND \"cdc$time\" <= ?");
-        Row row = session.execute(select.bind(streamId, Uuids.startOf(0), time)).one();
-        assertNotNull(row, "the prepared statement reads the row");
-        return Driver4SchemaFactory.getChangeSchema(row, session.getMetadata());
+        return getFirstRawChange(new TableName(keyspace, table)).getSchema();
     }
 }
