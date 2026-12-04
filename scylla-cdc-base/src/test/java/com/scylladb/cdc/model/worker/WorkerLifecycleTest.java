@@ -17,6 +17,7 @@ import java.util.Date;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -125,6 +126,48 @@ public class WorkerLifecycleTest {
             worker.stop();
             executor.shutdownNow();
             runner.join(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS));
+        }
+    }
+
+    @Test
+    public void stopDuringInitialActionSubmissionReturnsNormally() {
+        AtomicReference<Worker> workerReference = new AtomicReference<>();
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public void execute(Runnable command) {
+                // Force stop after the run loop's stop check, before executor submission.
+                workerReference.get().stop();
+                super.execute(command);
+            }
+        };
+        Worker worker = worker(executor, new MockWorkerCQL(), new MockWorkerTransport());
+        workerReference.set(worker);
+        try {
+            assertDoesNotThrow(() -> worker.run(tasks()));
+            assertTrue(executor.isTerminated());
+        } finally {
+            worker.stop();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void unexpectedInitialActionRejectionIsPropagated() {
+        RejectedExecutionException failure = new RejectedExecutionException("injected rejection");
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public void execute(Runnable command) {
+                throw failure;
+            }
+        };
+        Worker worker = worker(executor, new MockWorkerCQL(), new MockWorkerTransport());
+        try {
+            assertSame(failure, assertThrows(RejectedExecutionException.class,
+                    () -> worker.run(tasks())));
+            assertTrue(executor.isShutdown());
+        } finally {
+            worker.stop();
+            executor.shutdownNow();
         }
     }
 

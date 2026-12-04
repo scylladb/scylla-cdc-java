@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.stream.Collectors;
 
@@ -591,6 +592,11 @@ public final class Worker {
                     stop();
                 }
             } while (!shouldStop() && !executorService.isTerminated());
+        } catch (RejectedExecutionException e) {
+            // stop() can shut down the executor while invokeAll is submitting actions.
+            if (!shouldStop()) {
+                throw e;
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             logger.atWarning().log("Worker interrupted");
