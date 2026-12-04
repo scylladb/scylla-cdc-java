@@ -11,11 +11,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -50,7 +49,7 @@ public class PreimagePostimageIT {
                     + "WITH cdc = {'enabled': true, 'preimage': true, 'postimage': true};",
                 keyspace, table));
 
-            List<RawChange> collectedChanges = Collections.synchronizedList(new ArrayList<>());
+            List<RawChange> collectedChanges = new CopyOnWriteArrayList<>();
 
             RawChangeConsumer changeConsumer = change -> {
                 collectedChanges.add(change);
@@ -166,7 +165,7 @@ public class PreimagePostimageIT {
                     + "WITH cdc = {'enabled': true, 'preimage': true};",
                 keyspace, table));
 
-            List<RawChange> collectedChanges = Collections.synchronizedList(new ArrayList<>());
+            List<RawChange> collectedChanges = new CopyOnWriteArrayList<>();
 
             RawChangeConsumer changeConsumer = change -> {
                 collectedChanges.add(change);
@@ -252,7 +251,7 @@ public class PreimagePostimageIT {
                     + "WITH cdc = {'enabled': true, 'postimage': true};",
                 keyspace, table));
 
-            List<RawChange> collectedChanges = Collections.synchronizedList(new ArrayList<>());
+            List<RawChange> collectedChanges = new CopyOnWriteArrayList<>();
 
             RawChangeConsumer changeConsumer = change -> {
                 collectedChanges.add(change);
