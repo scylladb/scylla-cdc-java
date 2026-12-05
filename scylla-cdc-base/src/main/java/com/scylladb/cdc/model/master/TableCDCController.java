@@ -45,10 +45,7 @@ public class TableCDCController {
         // Initialize the current generation metadata for this table.
         Optional<GenerationId> storedGenerationId = masterConfiguration.transport.getCurrentGenerationId(table);
         GenerationId generationId = getGenerationId(table, masterConfiguration, storedGenerationId);
-        this.currentGeneration = masterConfiguration.cql.fetchTableGenerationMetadata(table, generationId).get();
-        this.tasks = createTasks(currentGeneration, table);
-        GroupedTasks storedTasks = tasks;
-        logger.atInfo().log("Initialized current generation for table %s with ID %s.", table, generationId);
+        GroupedTasks storedTasks = loadGeneration(generationId);
 
         while (generationDone()) {
             advanceToNextGeneration();
@@ -61,6 +58,35 @@ public class TableCDCController {
             superseded.add(TaskId.legacyTabletTask(generationId, table));
         }
         configureWorkers(superseded);
+    }
+
+    /**
+     * Like {@link #initCurrentGeneration()}, but starts at {@code generationId} rather than at the
+     * generation the transport stored for the table, which can be a vnode generation of a table
+     * migrated from vnodes, and passes {@code superseded} to the first configure. Configures nothing
+     * and returns {@code false} if it comes to an unexpired stream set without streams.
+     */
+    boolean initCurrentGeneration(GenerationId generationId, Set<TaskId> superseded)
+            throws InterruptedException, ExecutionException {
+        loadGeneration(generationId);
+        while (true) {
+            if (currentGeneration.getStreams().isEmpty()
+                    && !(currentGeneration.isClosed() && generationTTLExpired())) {
+                return false;
+            }
+            if (!generationDone()) {
+                configureWorkers(superseded);
+                return true;
+            }
+            advanceToNextGeneration();
+        }
+    }
+
+    private GroupedTasks loadGeneration(GenerationId generationId) throws InterruptedException, ExecutionException {
+        this.currentGeneration = masterConfiguration.cql.fetchTableGenerationMetadata(table, generationId).get();
+        this.tasks = createTasks(currentGeneration, table);
+        logger.atInfo().log("Initialized current generation for table %s with ID %s.", table, generationId);
+        return tasks;
     }
 
     public void advanceToNextGeneration() throws InterruptedException, ExecutionException {
