@@ -180,6 +180,7 @@
                 <version>3.6.1</version>
 
                 <configuration>
+                    <classesDirectory>${project.build.outputDirectory}</classesDirectory>
                     <systemPropertyVariables>
                         <scylla.docker.hostname>${docker.host.address}</scylla.docker.hostname>
                         <scylla.docker.port>${scylla.docker.port}</scylla.docker.port>

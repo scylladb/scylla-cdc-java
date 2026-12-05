@@ -28,8 +28,6 @@ public class Driver3ToLibraryTranslatorIT extends BaseScyllaIntegrationTest {
         }
         driverSession.execute("INSERT INTO ks.field_names_table (pk, v) VALUES (1, ?)", value);
 
-        // Read through the library: failsafe runs against the shaded jar, whose translator does not
-        // recognize this test's unshaded UDTValue.
         Map<String, Field> translated = getFirstRawChange(new TableName("ks", "field_names_table"))
                 .getCell("v").getUDT();
 
