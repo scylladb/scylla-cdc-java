@@ -14,10 +14,13 @@ cleaned; other synchronization paths can restore previously copied metadata.
 
 ## Automatic labeling
 
-The workflow runs only `actions/labeler`, using `.github/labeler.yml` fetched from
-the repository through the action's API. It runs on PR open, synchronize, reopen,
-edit and close events, with manual dispatch for backfill. No PR code is checked out
-or executed. Manual dispatch must select the repository default branch.
+The workflow uses pinned `actions/labeler` with `.github/labeler.yml` and verification
+helpers from the trusted base revision. The checkout includes `.github/` tooling
+and repository-root files. Dependency installation uses the pinned lockfile with
+lifecycle scripts disabled.
+It runs on PR open, synchronize, reopen, edit and close events, with manual
+dispatch for backfill. No PR code is checked out or executed. Manual dispatch
+must select the repository default branch.
 
 Every changed filename must match the configured support paths. Explicit README
 and changelog paths, reactor `src/test/` trees, the listed ordinary CI workflows,
@@ -27,10 +30,13 @@ and composite actions, release-note configuration, lockfiles and unknown paths
 remain visible. Author, title, `chore` and `dependencies` labels do not determine
 exclusion. `sync-labels: true` removes the omission label when files stop matching.
 
-The stock action matches current filenames, including the destination of a rename.
-Review renames manually before generating notes; a production file renamed into a
-support path should remain visible. Failed labeling can leave an earlier label in
-place, so inspect the current labels after rerunning the workflow.
+Before running the stock action, the verifier requires a complete, unique file
+listing with stable head and base revisions. Both names of a renamed file must
+match the same filename policy. It rechecks the snapshot after classification.
+Failed or skipped verification or classification triggers an attempt to remove
+the omission label. Cleanup can fail during API outages, and a PR can change after
+the final check; these checks do not guarantee atomicity or race freedom. Inspect
+the current files and labels before generating notes.
 
 ## Before generating notes
 
