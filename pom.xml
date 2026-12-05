@@ -21,7 +21,7 @@
 
     <properties>
         <gpg.bestPractices>true</gpg.bestPractices>
-        <scylla.driver.version>3.11.5.20</scylla.driver.version>
+        <scylla.driver.version>3.13.0.0</scylla.driver.version>
         <scylla.driver4.version>4.19.4.0</scylla.driver4.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>11</maven.compiler.source>
