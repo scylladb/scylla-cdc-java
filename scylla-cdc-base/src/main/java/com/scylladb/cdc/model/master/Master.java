@@ -29,8 +29,8 @@ public final class Master {
         while (!Thread.interrupted()) {
             try {
                 runUntilException();
-            } catch (Exception ex) {
-                logger.atSevere().withCause(ex).log("Got an Exception inside Master. " +
+            } catch (Throwable ex) {
+                logger.atSevere().withCause(ex).log("Got an error inside Master. " +
                         "Will attempt to retry after a back-off time.");
             }
             // Retry backoff
