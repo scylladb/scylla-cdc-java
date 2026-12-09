@@ -731,6 +731,8 @@ public class MasterTest {
     @Test
     public void testMasterHandlesEmptyGenerationsTabletMode() {
         MockMasterTransport masterTransport = new MockMasterTransport();
+        // Steps through the empty generations like through others.
+        masterTransport.setEmptyTaskSetsFullyConsumed(false);
         ConfigureWorkersTracker masterTransportTracker = masterTransport.tracker(DEFAULT_AWAIT);
 
         MockMasterCQL masterCQL = new MockMasterCQL();
@@ -771,6 +773,8 @@ public class MasterTest {
     @Test
     public void testMasterHandlesEmptyGenerationsVnodeMode() {
         MockMasterTransport masterTransport = new MockMasterTransport();
+        // Steps through the empty generations like through others.
+        masterTransport.setEmptyTaskSetsFullyConsumed(false);
         ConfigureWorkersTracker masterTransportTracker = masterTransport.tracker(DEFAULT_AWAIT);
 
         MockMasterCQL masterCQL = new MockMasterCQL(TEST_SET_EMPTY_GENERATIONS);
