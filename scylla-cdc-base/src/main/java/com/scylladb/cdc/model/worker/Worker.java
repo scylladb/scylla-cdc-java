@@ -607,7 +607,7 @@ public final class Worker {
 
     public void stop() {
         shouldStop = true;
-        getExecutorService().shutdown();
+        getExecutorService().shutdownNow();
     }
 
     /** Fetches changes from tasks belonging to one generation. */
