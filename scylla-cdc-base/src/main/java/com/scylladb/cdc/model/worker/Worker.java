@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -21,6 +22,7 @@ import java.util.stream.Collectors;
 
 import com.google.common.base.Preconditions;
 import com.google.common.flogger.FluentLogger;
+import com.scylladb.cdc.model.FutureUtils;
 import com.scylladb.cdc.model.GenerationId;
 import com.scylladb.cdc.model.StreamId;
 import com.scylladb.cdc.model.TableName;
@@ -559,14 +561,22 @@ public final class Worker {
     }
 
     private Callable<Object> makeCallable(TaskAction a) {
-        return () -> a.run().handle((na, ex) -> {
-            if (ex != null) {
-                logger.atSevere().withCause(ex).log("Unhandled exception in Worker.");
-            } else if (na != null && !shouldStop()) {
-                getExecutorService().submit(makeCallable(na));
+        return () -> {
+            CompletableFuture<TaskAction> next;
+            try {
+                next = a.run();
+            } catch (Throwable ex) {
+                next = FutureUtils.exceptionalFuture(ex);
             }
-            return null;
-        });
+            return next.handle((na, ex) -> {
+                if (ex != null) {
+                    logger.atSevere().withCause(ex).log("Unhandled exception in Worker.");
+                } else if (na != null && !shouldStop()) {
+                    getExecutorService().submit(makeCallable(na));
+                }
+                return null;
+            });
+        };
     }
 
     /*
