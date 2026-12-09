@@ -118,13 +118,13 @@ class Driver3SchemaFactory {
         String baseTableName = cdcLogTableName.substring(0, cdcLogTableName.length() - SCYLLA_CDC_LOG_SUFFIX.length());
         ColumnDefinitions cdcColumnDefinitions = cdcRow.getColumnDefinitions();
 
-        KeyspaceMetadata keyspaceMetadata = metadata.getKeyspace(keyspace);
+        KeyspaceMetadata keyspaceMetadata = metadata.getKeyspace(Metadata.quote(keyspace));
         if (keyspaceMetadata == null) {
             throw new UnresolvableSchemaInconsistencyException(
                     String.format("Keyspace '%s' is missing from the cluster metadata.", keyspace));
         }
 
-        TableMetadata tableMetadata = keyspaceMetadata.getTable(baseTableName);
+        TableMetadata tableMetadata = keyspaceMetadata.getTable(Metadata.quote(baseTableName));
         if (tableMetadata == null) {
             throw new UnresolvableSchemaInconsistencyException(
                     String.format("Table '%s' is missing from the keyspace '%s' metadata.", baseTableName, keyspace));
