@@ -70,8 +70,8 @@ runs:
         java-version: '11'
         distribution: 'temurin'
         server-id: central
-        server-username: SONATYPE_TOKEN_USERNAME
-        server-password: SONATYPE_TOKEN_PASSWORD
+        server-username-env-var: SONATYPE_TOKEN_USERNAME
+        server-password-env-var: SONATYPE_TOKEN_PASSWORD
 
     # Maven 3.10 adds repository metadata to the Central publishing bundle.
     # Sonatype rejects the resulting bundle; see apache/maven#13388.
