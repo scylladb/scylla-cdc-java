@@ -142,7 +142,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
                 } catch (ExecutionException e) {
                     stopCurrentWorkerAfterFailure(e);
                     throw new RuntimeException("Error adding tasks", e);
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | Error e) {
                     stopCurrentWorkerAfterFailure(e);
                     throw e;
                 } catch (InterruptedException e) {
@@ -191,7 +191,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
                     .withExecutorService(executor)
                     .build();
             worker = new Worker(workerConfiguration);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             executor.shutdownNow();
             throw e;
         }
@@ -203,7 +203,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
         } catch (ExecutionException e) {
             stopWorkerAfterFailure(workerHandle, e);
             throw new RuntimeException("Error starting worker", e);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             stopWorkerAfterFailure(workerHandle, e);
             throw e;
         } catch (InterruptedException e) {
@@ -266,7 +266,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
         }
     }
 
-    private void stopCurrentWorkerAfterFailure(Exception failure)
+    private void stopCurrentWorkerAfterFailure(Throwable failure)
             throws InterruptedException {
         WorkerHandle workerToStop = currentWorker;
         currentWorker = null;
@@ -283,7 +283,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
         }
     }
 
-    private static void stopWorkerAfterFailure(WorkerHandle workerHandle, Exception failure)
+    private static void stopWorkerAfterFailure(WorkerHandle workerHandle, Throwable failure)
             throws InterruptedException {
         try {
             stopWorker(workerHandle);
