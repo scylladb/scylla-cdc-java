@@ -191,7 +191,7 @@ class LocalTransport implements MasterTransport, WorkerTransport {
                     .withExecutorService(executor)
                     .build();
             worker = new Worker(workerConfiguration);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             executor.shutdownNow();
             throw e;
         }

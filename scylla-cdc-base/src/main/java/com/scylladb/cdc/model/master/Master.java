@@ -30,7 +30,7 @@ public final class Master {
             try {
                 runUntilException();
             } catch (Throwable ex) {
-                logger.atSevere().withCause(ex).log("Got an error inside Master. " +
+                logger.atSevere().withCause(ex).log("Got an Exception inside Master. " +
                         "Will attempt to retry after a back-off time.");
             }
             // Retry backoff
