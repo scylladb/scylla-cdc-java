@@ -395,14 +395,14 @@ public final class Driver3MasterCQL extends BaseMasterCQL {
 
     @Override
     public CompletableFuture<Optional<Throwable>> validateTable(TableName table) {
-        KeyspaceMetadata keyspaceMetadata = session.getCluster().getMetadata().getKeyspace(table.keyspace);
+        KeyspaceMetadata keyspaceMetadata = session.getCluster().getMetadata().getKeyspace(Metadata.quote(table.keyspace));
         if (keyspaceMetadata == null) {
             return CompletableFuture.completedFuture(Optional.of(new IllegalArgumentException(
                     String.format("Did not find table '%s.%s' in Scylla cluster - missing keyspace '%s'.",
                             table.keyspace, table.name, table.keyspace))));
         }
 
-        TableMetadata tableMetadata = keyspaceMetadata.getTable(table.name);
+        TableMetadata tableMetadata = keyspaceMetadata.getTable(Metadata.quote(table.name));
         if (tableMetadata == null) {
             return CompletableFuture.completedFuture(Optional.of(new IllegalArgumentException(
                     String.format("Did not find table '%s.%s' in Scylla cluster.",
@@ -420,7 +420,7 @@ public final class Driver3MasterCQL extends BaseMasterCQL {
 
     @Override
     public Boolean usesTablets(TableName table) {
-        KeyspaceMetadata keyspaceMetadata = session.getCluster().getMetadata().getKeyspace(table.keyspace);
+        KeyspaceMetadata keyspaceMetadata = session.getCluster().getMetadata().getKeyspace(Metadata.quote(table.keyspace));
         if (keyspaceMetadata == null) {
             throw new IllegalArgumentException(
                     String.format("Did not find table '%s.%s' in Scylla cluster - missing keyspace '%s'.",

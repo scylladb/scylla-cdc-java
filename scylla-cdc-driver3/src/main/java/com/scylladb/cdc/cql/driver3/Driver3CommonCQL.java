@@ -14,13 +14,13 @@ import java.util.concurrent.CompletableFuture;
 class Driver3CommonCQL {
     protected static CompletableFuture<Optional<Long>> fetchTableTTL(Session session, TableName tableName) {
         Metadata metadata = session.getCluster().getMetadata();
-        KeyspaceMetadata keyspaceMetadata = metadata.getKeyspace(tableName.keyspace);
+        KeyspaceMetadata keyspaceMetadata = metadata.getKeyspace(Metadata.quote(tableName.keyspace));
         if (keyspaceMetadata == null) {
             return FutureUtils.exceptionalFuture(new IllegalArgumentException(
                     String.format("Could not fetch the metadata of keyspace %s.", tableName.keyspace)));
         }
 
-        TableMetadata tableMetadata = keyspaceMetadata.getTable(tableName.name);
+        TableMetadata tableMetadata = keyspaceMetadata.getTable(Metadata.quote(tableName.name));
         if (tableMetadata == null) {
             return FutureUtils.exceptionalFuture(new IllegalArgumentException(
                     String.format("Could not fetch the metadata of table %s.%s.", tableName.keyspace, tableName.name)));
