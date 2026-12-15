@@ -159,7 +159,7 @@ abstract class TaskAction {
                     workerConfiguration.transport.updateState(task.id, newState);
                 } catch (TaskAbortedException e) {
                     return CompletableFuture.completedFuture(null);
-                } catch (RuntimeException ex) {
+                } catch (Throwable ex) {
                     return retryCheckpointWrite(ex, checkpointTryAttempt, newState,
                             new ReadChangeTaskAction(workerConfiguration, task, reader,
                                     tryAttempt, checkpointTryAttempt + 1, newState));
@@ -247,7 +247,7 @@ abstract class TaskAction {
                 workerConfiguration.transport.moveStateToNextWindow(task.id, newState);
             } catch (TaskAbortedException e) {
                 return CompletableFuture.completedFuture(null);
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 return retryCheckpointWrite(ex, tryAttempt, newState,
                         new MoveToNextWindowTaskAction(workerConfiguration, task, tryAttempt + 1));
             }
