@@ -13,6 +13,15 @@ test('release-note labeling retains the stock action and trusted configuration',
   assert.equal(workflow.on.workflow_dispatch.inputs['pull-request'].type, 'number');
   const job = workflow.jobs.classify;
   assert.equal(job.if, "github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
+  assert.deepEqual(job.steps.map(({uses, run}) => ({uses, run})), [
+    {uses: 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803', run: undefined},
+    {uses: 'actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444', run: undefined},
+    {uses: undefined, run: 'npm ci --ignore-scripts --prefix .github'},
+    {uses: 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd', run: undefined},
+    {uses: 'actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13', run: undefined},
+    {uses: 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd', run: undefined},
+    {uses: 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd', run: undefined}
+  ]);
   const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.with.ref, '${{ github.sha }}');
   assert.equal(checkout.with['persist-credentials'], false);

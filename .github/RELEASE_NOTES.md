@@ -28,7 +28,8 @@ release helper tests, `.gitignore` and `renovate.json` qualify. Production code 
 resources, POMs, `Makefile`, executable examples, release helpers, release workflows
 and composite actions, release-note configuration, lockfiles and unknown paths
 remain visible. Author, title, `chore` and `dependencies` labels do not determine
-exclusion. `sync-labels: true` removes the omission label when files stop matching.
+exclusion. When files stop matching, the stock labeler is skipped and the
+"Remove unverified omission label" step attempts to remove the label.
 
 Before running the stock action, the verifier requires a complete, unique file
 listing with stable head and base revisions. Both names of a renamed file must

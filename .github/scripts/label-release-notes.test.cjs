@@ -74,7 +74,7 @@ test('head, base or changed-file count changes while fetching files fail', async
 
 test('missing rename sources and malformed metadata fail closed', async () => {
   for (const files of [[{filename: 'README.md', status: 'renamed'}],
-    [{filename: '', status: 'modified'}], [{filename: 'README.md', previous_filename: 42}]]) {
+    [{filename: '', status: 'modified'}], [{filename: 'README.md', status: 'modified', previous_filename: 42}]]) {
     const {github} = client(files);
     await assert.rejects(snapshot(github, repo, 232), /invalid current or previous filename/);
   }
@@ -101,6 +101,16 @@ test('classification is checked against its original complete snapshot', async (
     await assert.rejects(verify(github, repo, 232, path, 'omit-from-release-notes'), /changed during/);
     state.pr = clone(pr); state.files = [{filename: 'pom.xml', status: 'modified'}];
     await assert.rejects(verify(github, repo, 232, path, 'omit-from-release-notes'), /changed during/);
+  } finally {rmSync(dir, {recursive: true, force: true});}
+});
+
+test('preparation rejects a production file renamed into a test path', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-notes-'));
+  try {
+    const {github} = client([{filename: 'scylla-cdc-base/src/test/Foo.java',
+      status: 'renamed', previous_filename: 'scylla-cdc-base/src/main/Foo.java'}]);
+    assert.equal(await prepare(github, repo, 232, join(dir, 'snapshot.json'),
+      join(__dirname, '../labeler.yml')), false);
   } finally {rmSync(dir, {recursive: true, force: true});}
 });
 
