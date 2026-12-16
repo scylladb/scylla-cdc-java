@@ -160,6 +160,11 @@ class LocalTransport implements MasterTransport, WorkerTransport {
         stopCurrentWorker();
     }
 
+    @Override
+    public boolean supportsPerTableVnodeTasks() {
+        return true;
+    }
+
     // Best-effort: once the new generation is saved these rows are never read again, so a failure
     // only leaves them behind and must not stop consumption.
     private void deleteSupersededTasks(Set<TaskId> tasks, GenerationId newGeneration) {

@@ -13,6 +13,8 @@ import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
@@ -38,6 +40,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.scylladb.cdc.cql.BaseMasterCQL;
 import com.scylladb.cdc.model.TableName;
+import com.scylladb.cdc.model.Timestamp;
 
 public final class Driver3MasterCQL extends BaseMasterCQL {
     private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -81,6 +84,7 @@ public final class Driver3MasterCQL extends BaseMasterCQL {
     private PreparedStatement legacyFetchStreamsStmt;
     private PreparedStatement fetchSmallestTableGenerationAfterStmt;
     private PreparedStatement fetchTableStreamsStmt;
+    private PreparedStatement fetchTableTimestampsStmt;
 
     public Driver3MasterCQL(Driver3Session session) {
         this.session = Preconditions.checkNotNull(session).getDriverSession();
@@ -246,6 +250,22 @@ public final class Driver3MasterCQL extends BaseMasterCQL {
         }
     }
 
+    private CompletableFuture<PreparedStatement> getFetchTableTimestamps() {
+        if (fetchTableTimestampsStmt != null) {
+            return CompletableFuture.completedFuture(fetchTableTimestampsStmt);
+        } else {
+            ListenableFuture<PreparedStatement> prepareStatement = session.prepareAsync(
+                    select().column("timestamp").from("system", "cdc_timestamps")
+                            .where(eq("keyspace_name", bindMarker()))
+                            .and(eq("table_name", bindMarker()))
+            );
+            return FutureUtils.convert(prepareStatement).thenApply(preparedStatement -> {
+                fetchTableTimestampsStmt = preparedStatement;
+                return preparedStatement;
+            });
+        }
+    }
+
     private Statement getFetchRewritten() {
         return select().from("system", "cdc_local")
                 .where(eq("key", "rewritten"));
@@ -362,6 +382,19 @@ public final class Driver3MasterCQL extends BaseMasterCQL {
     protected CompletableFuture<Optional<Date>> fetchSmallestTableGenerationAfter(TableName tableName, Date after) {
         return getFetchSmallestTableGenerationAfter().thenCompose(statement ->
                 executeOne(statement.bind(tableName.keyspace, tableName.name, after)).thenApply(o -> o.map(r -> r.getTimestamp(0))));
+    }
+
+    @Override
+    public boolean supportsTableGenerationTimestamps() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<SortedSet<Timestamp>> fetchTableGenerationTimestamps(TableName tableName) {
+        return getFetchTableTimestamps().thenCompose(statement ->
+                executeMany(statement.bind(tableName.keyspace, tableName.name)).thenApply(rows -> rows.stream()
+                        .map(row -> new Timestamp(row.getTimestamp(0)))
+                        .collect(Collectors.toCollection(TreeSet::new))));
     }
 
     @Override

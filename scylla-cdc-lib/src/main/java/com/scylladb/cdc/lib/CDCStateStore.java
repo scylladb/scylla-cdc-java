@@ -152,7 +152,9 @@ public interface CDCStateStore {
      * Loads the current CDC generation ID for a specific table (tablet-based CDC).
      *
      * <p>In tablet-based CDC mode, each table has its own independent generation progression.
-     * Returns empty if no generation has been saved for this table.
+     * The same holds when the consumer reads its tables each on its own, for example while a
+     * keyspace is migrated from vnodes to tablets: the saved generation of a table can then also
+     * be a vnode-based generation. Returns empty if no generation has been saved for this table.
      *
      * @param table the table for which to load the generation ID
      * @return the current generation ID for the table, or empty if not saved

@@ -55,4 +55,19 @@ public interface MasterTransport {
 
     void stopWorkers() throws InterruptedException;
 
+    /**
+     * Returns whether {@link #configureWorkers(TableName, GroupedTasks, Set)} accepts the tasks of
+     * a vnode generation for one table, and {@link #getCurrentGenerationId(TableName)} returns the
+     * vnode generation configured so. The master then configures every table on its own, which it
+     * needs when the tables of one consumer are not all read from the same kind of generations,
+     * for example during a vnodes-to-tablets migration. Calls of the global
+     * {@link #configureWorkers(GroupedTasks, Set)} are not mixed with per-table calls without a
+     * {@link #stopWorkers()} in between. The default is {@code false}.
+     *
+     * @return whether vnode generations can be configured per table
+     */
+    default boolean supportsPerTableVnodeTasks() {
+        return false;
+    }
+
 }
