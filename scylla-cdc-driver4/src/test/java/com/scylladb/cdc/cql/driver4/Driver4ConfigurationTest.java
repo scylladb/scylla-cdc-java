@@ -213,7 +213,7 @@ public class Driver4ConfigurationTest {
     public void testEveryConfigurationFieldIsMappedOrWarned() {
         Set<String> mapped = new HashSet<>(Arrays.asList("contactPoints", "user", "password", "consistencyLevel",
                 "localDCName", "localRackName", "addressTranslator", "sslConfig", "queryOptionsFetchSize",
-                "corePoolLocal", "maxPoolLocal", "poolingMaxRequestsPerConnectionLocal"));
+                "corePoolLocal", "maxPoolLocal", "poolingMaxRequestsPerConnectionLocal", "clientRoutes"));
         Set<String> warned = new HashSet<>(Arrays.asList("replicaOrdering", "poolingMaxQueueSize",
                 "poolTimeoutMillis", "defaultPort"));
         Set<String> handled = new HashSet<>(mapped);
