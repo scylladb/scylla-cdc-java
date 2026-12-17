@@ -42,6 +42,15 @@ class Driver3SessionTest {
     }
 
     @Test
+    void rejectsClientRoutes() {
+        CQLConfiguration configuration = CQLConfiguration.builder()
+                .addContactPoint("127.0.0.1", 9042)
+                .addClientRoute("conn-1", null)
+                .build();
+        assertThrows(UnsupportedOperationException.class, () -> new Driver3Session(configuration));
+    }
+
+    @Test
     void releasesOnlyItsOwnNativeReferenceAndClosesOnce() {
         TestBuilder builder = new TestBuilder();
         Driver3Session session = new Driver3Session(configuration("OPENSSL_REFCNT"), builder);
