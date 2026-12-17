@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -359,6 +360,37 @@ public class WorkerTest {
     }
 
     @Test
+    public void testStopInterruptsConsumerBlockedInConsume() throws Exception {
+        MockRawChange change = MockRawChange.builder()
+                .withChangeSchema(TEST_CHANGE_SCHEMA)
+                .withStreamId(TEST_GENERATION, 0, 0)
+                .withTimeMs(TEST_GENERATION_START_MS + 12)
+                .addPrimaryKey("pk", 1)
+                .addPrimaryKey("ck", 2)
+                .addAtomicRegularColumn("v", 3)
+                .build();
+        MockWorkerCQL mockWorkerCQL = new MockWorkerCQL();
+        mockWorkerCQL.setRawChanges(Collections.singletonList(change));
+        CountDownLatch entered = new CountDownLatch(1);
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Consumer blockingConsumer = Consumer.syncRawChangeConsumer(c -> {
+            entered.countDown();
+            try {
+                new CountDownLatch(1).await();
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        WorkerThread workerThread = new WorkerThread(
+                mockWorkerCQL, new MockWorkerTransport(), blockingConsumer, TEST_GENERATION, TEST_TABLE_NAME);
+        assertTrue(entered.await(DEFAULT_AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        workerThread.close();
+        DEFAULT_AWAIT.untilTrue(interrupted);
+    }
+
+    @Test
     public void testWorkerConsumesSingleVNodeChangesInOrder() {
         // Worker should consume changes within a single
         // vnode in order of stream id and timestamp.
@@ -620,16 +652,16 @@ public class WorkerTest {
         List<RawChange> observedChanges = Collections.synchronizedList(new ArrayList<>());
         Consumer accumulatingConsumer = Consumer.syncRawChangeConsumer(observedChanges::add);
 
-        try (WorkerThread workerThread = new WorkerThread(
-                mockWorkerCQL, workerTransport, accumulatingConsumer, TEST_GENERATION, TEST_TABLE_NAME)) {
-            DEFAULT_AWAIT.until(() -> observedChanges.equals(rawChanges));
-        }
-
-        // The consumer has received all changes,
-        // let's check whether it updated the windows correctly.
         Task windowReadTask = generateTask(TEST_GENERATION, 0, TEST_TABLE_NAME,
                 TEST_GENERATION_START_MS + 2 * DEFAULT_QUERY_WINDOW_SIZE_MS,
                 TEST_GENERATION_START_MS + 3 * DEFAULT_QUERY_WINDOW_SIZE_MS);
+
+        try (WorkerThread workerThread = new WorkerThread(
+                mockWorkerCQL, workerTransport, accumulatingConsumer, TEST_GENERATION, TEST_TABLE_NAME)) {
+            DEFAULT_AWAIT.until(() -> observedChanges.equals(rawChanges));
+            // stop() drops queued actions, so wait for the state update after the last change.
+            DEFAULT_AWAIT.until(() -> workerTransport.getUpdateStateInvocations(windowReadTask.id).size() >= 5);
+        }
 
         // Skip a few windows unrelated to windowReadTask:
         List<TaskState> windows = workerTransport.getUpdateStateInvocations(windowReadTask.id).subList(2, 5);

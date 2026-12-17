@@ -593,7 +593,7 @@ public final class Worker {
 
         ScheduledExecutorService executorService = getExecutorService();
         try {
-            executorService.invokeAll(actions.stream().map(a -> makeCallable(a)).collect(Collectors.toSet()));
+            actions.forEach(a -> executorService.submit(makeCallable(a)));
             do {
                 // pretty short poll, to allow for reasonably fast switchover
                 // iff using "polled" shutdown (WorkerTransport::shouldStop).
@@ -603,7 +603,7 @@ public final class Worker {
                 }
             } while (!shouldStop() && !executorService.isTerminated());
         } catch (RejectedExecutionException e) {
-            // stop() can shut down the executor while invokeAll is submitting actions.
+            // stop() can shut down the executor while actions are being submitted.
             if (!shouldStop()) {
                 throw e;
             }
@@ -617,7 +617,7 @@ public final class Worker {
 
     public void stop() {
         shouldStop = true;
-        getExecutorService().shutdown();
+        getExecutorService().shutdownNow();
     }
 
     /** Fetches changes from tasks belonging to one generation. */
@@ -740,8 +740,6 @@ public final class Worker {
         Collection<TaskAction> newActions = createFirstActions(preparedTasks);
 
         ScheduledExecutorService executorService = getExecutorService();
-        executorService.invokeAll(newActions.stream()
-                .map(this::makeCallable)
-                .collect(Collectors.toSet()));
+        newActions.forEach(a -> executorService.submit(makeCallable(a)));
     }
 }
