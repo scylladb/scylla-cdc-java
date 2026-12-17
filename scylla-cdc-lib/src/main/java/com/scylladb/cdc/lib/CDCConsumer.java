@@ -92,9 +92,10 @@ public final class CDCConsumer implements AutoCloseable {
      * <p>If interrupted while joining the master, waits for the master to exit before
      * stopping workers so that it cannot create new workers after cleanup. This wait
      * has no timeout: user state stores and CQL providers must allow the master to exit.
-     * Worker shutdown also waits without a timeout unless interrupted. An interrupt
-     * requests immediate shutdown of the worker executor, without cancelling pending
-     * asynchronous consumer futures. Session cleanup is always attempted.
+     * Stopping a worker interrupts its in-flight actions, including consumer calls
+     * blocked on a pool thread, then waits without a timeout for them to finish unless
+     * interrupted. Pending asynchronous consumer futures are not cancelled. Session
+     * cleanup is always attempted.
      *
      * @throws InterruptedException after cleanup if a termination wait is interrupted
      *         and no earlier shutdown failure takes precedence

@@ -34,9 +34,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -250,7 +252,9 @@ class LocalTransportWithStoreTest {
             assertTrue(store.states.containsKey(legacyTask));
             assertEquals(1, store.deleteAttempts);
             assertEquals(0, store.deleteCount);
-            assertEquals(taskMap.size(), firstWorkerCQL.readerCreationCount.get());
+            // Initial actions are submitted, not awaited, so readers are created asynchronously.
+            await().atMost(5, TimeUnit.SECONDS)
+                    .until(() -> firstWorkerCQL.readerCreationCount.get() == taskMap.size());
         } finally {
             firstWorker.stop();
         }

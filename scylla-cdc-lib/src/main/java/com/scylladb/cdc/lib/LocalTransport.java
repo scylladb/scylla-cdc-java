@@ -295,19 +295,12 @@ class LocalTransport implements MasterTransport, WorkerTransport {
 
     private static void stopWorkerAfterInterruption(WorkerHandle workerHandle) {
         workerHandle.worker.stop();
-        workerHandle.executor.shutdownNow();
     }
 
     private static void stopWorker(WorkerHandle workerHandle) throws InterruptedException {
         workerHandle.worker.stop();
-        try {
-            while (!workerHandle.executor.awaitTermination(Long.MAX_VALUE,
-                    TimeUnit.NANOSECONDS)) {
-                // Keep waiting until every worker action has stopped.
-            }
-        } catch (InterruptedException e) {
-            workerHandle.executor.shutdownNow();
-            throw e;
+        while (!workerHandle.executor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) {
+            // Keep waiting until every worker action has stopped.
         }
     }
 
