@@ -38,6 +38,10 @@ public class Driver3Session implements AutoCloseable {
     }
 
     Driver3Session(CQLConfiguration cqlConfiguration, Cluster.Builder clusterBuilder) {
+        if (!cqlConfiguration.getClientRoutes().isEmpty()) {
+            throw new UnsupportedOperationException(
+                    "Client routes are not supported by scylla-cdc-driver3; use scylla-cdc-driver4");
+        }
         clusterBuilder.withProtocolVersion(ProtocolVersion.NEWEST_SUPPORTED);
         clusterBuilder = clusterBuilder
             .withPort(cqlConfiguration.defaultPort)
