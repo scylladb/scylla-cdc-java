@@ -43,12 +43,16 @@ public abstract class ExecutingPreparedStatementHandler extends ExecutingStateme
 
     @Override
     public Statement getStatement(RawChange c, ConsistencyLevel cl) {
-        BoundStatement stmt = preparedStmt.bind();
+        BoundStatement stmt = getPreparedStatement(c).bind();
         stmt.setLong(TIMESTAMP_MARKER_NAME, c.getId().getChangeTime().getTimestamp());
         bindInternal(stmt, c);
         stmt.setConsistencyLevel(cl);
         stmt.setIdempotent(true);
         return stmt;
+    }
+
+    protected PreparedStatement getPreparedStatement(RawChange c) {
+        return preparedStmt;
     }
 
     protected void bindTTL(BoundStatement stmt, RawChange c) {
@@ -62,6 +66,11 @@ public abstract class ExecutingPreparedStatementHandler extends ExecutingStateme
 
     protected void bindAllNonCDCColumns(BoundStatement stmt, RawChange c) {
         for (ChangeSchema.ColumnDefinition cd : c.getSchema().getNonCdcColumnDefinitions()) {
+            if (!stmt.preparedStatement().getVariables().contains(cd.getColumnName())) {
+                // Not part of this statement, e.g. clustering and regular
+                // columns in the statement for a static row.
+                continue;
+            }
             if (c.getAsObject(cd.getColumnName()) == null && !c.getIsDeleted(cd.getColumnName()) && c.getOperationType() != RawChange.OperationType.PRE_IMAGE && c.getOperationType() != RawChange.OperationType.POST_IMAGE) {
                 stmt.unset(cd.getColumnName());
             } else {
