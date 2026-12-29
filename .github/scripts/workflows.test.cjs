@@ -39,8 +39,9 @@ test('other Jira events retain their routes and reusable workflow authentication
 
 test('test reports use check permissions and annotate fork pull requests without writing checks', () => {
   const tests = yaml.load(readFileSync(join(__dirname, '../workflows/tests.yml'), 'utf8'));
-  assert.deepEqual(tests.permissions, {contents: 'read', checks: 'write'});
+  assert.deepEqual(tests.permissions, {contents: 'read'});
   for (const job of Object.values(tests.jobs)) {
+    assert.deepEqual(job.permissions, {contents: 'read', checks: 'write'});
     const reports = job.steps.filter(step => step.uses?.startsWith('mikepenz/action-junit-report@'));
     assert.equal(reports.length, 1);
     const report = reports[0];
