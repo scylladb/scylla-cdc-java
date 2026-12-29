@@ -2,7 +2,7 @@ name: Prepare signed release
 description: Select the validated commit and prepare and verify signed release history
 inputs:
   target-tag:
-    description: Source target (master or a compatible scylla-cdc-X.Y.Z tag)
+    description: Source target (master, a compatible scylla-cdc-X.Y.Z tag, or release-pr for a merged release PR)
     required: true
   release-version:
     description: Optional release version override (X.Y.Z)
@@ -51,6 +51,11 @@ runs:
             exit 1
           fi
           git checkout -B master "$RELEASE_TARGET_COMMIT"
+        elif [[ "$RELEASE_TARGET_TAG" == release-pr ]]; then
+          # The parent of a merged release PR; master may have moved on since.
+          git fetch --no-tags origin master
+          git merge-base --is-ancestor "$RELEASE_TARGET_COMMIT" FETCH_HEAD
+          git checkout -B master "$RELEASE_TARGET_COMMIT"
         else
           if ! git merge-base --is-ancestor "$RELEASE_TARGET_COMMIT" "$RELEASE_WORKFLOW_COMMIT"; then
             echo "Historical release source is outside the workflow's trusted master history."
@@ -96,7 +101,7 @@ runs:
         SONATYPE_TOKEN_PASSWORD: ${{ inputs.sonatype-token-password }}
       shell: bash
       run: |
-        if [[ "$RELEASE_TARGET_TAG" != master && -z "$RELEASE_VERSION" ]]; then
+        if [[ "$RELEASE_TARGET_TAG" == scylla-cdc-* && -z "$RELEASE_VERSION" ]]; then
           export RELEASE_VERSION="${RELEASE_TARGET_TAG#scylla-cdc-}"
         fi
         baseline=$(git rev-parse HEAD)
@@ -109,7 +114,7 @@ runs:
       shell: bash
       run: |
         python3 "$RELEASE_SIGNING_HELPER" verify-prepared
-        if [[ "$RELEASE_TARGET_TAG" != master ]] && ! grep -Fxq -- "scm.tag=$RELEASE_TARGET_TAG" release.properties; then
+        if [[ "$RELEASE_TARGET_TAG" == scylla-cdc-* ]] && ! grep -Fxq -- "scm.tag=$RELEASE_TARGET_TAG" release.properties; then
           echo "Prepared tag does not match historical target."
           exit 1
         fi

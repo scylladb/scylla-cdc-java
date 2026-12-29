@@ -8,45 +8,75 @@ The public certificate in `publisher.asc` is safe to commit and is registered on
 * Identity: `ScyllaDB Publisher (scylladb/scylla-cdc-java) <publish.code@scylladb.com>`
 * Expiration: `2028-10-19T15:46:36+00:00`
 
-Both manually dispatched workflows, `release.yml` and `release-dry-run.yml`, first run a `validate` job on its own runner without production
-signing or package-publishing credentials. It checks the release tooling and
-target policy, then builds the release profile with signing disabled. Project
-tests always run for dry runs. Publishing alone accepts `skip-tests`; release helper tests always run.
-Validation records the exact target commit as a job output.
+## Release through a pull request
 
-The `release` job depends on successful validation and uses a fresh runner. Only
-this job uses the GitHub deployment environment `release`, so approval is requested
-after validation finishes. It checks out the validated source commit and independently
-checks target policy before importing keys. Releases targeting `master` reject it
-if it has advanced, including a final check immediately before publication.
-It does not restore the validation workspace or Maven cache. Signed preparation,
-signature verification, and publication happen after approval; project tests are
-not repeated with production credentials. Releases must be dispatched from `master`.
-The `target-tag` input selects `master` by default, or the commit preceding an
-existing release tag. Historical tags and their selected predecessors must belong to the workflow's
-launch commit history on master, and sources must pass the same credential safety
-checks; other source branches are unsupported. Both workflows accept `target-tag`
-(default `master`) and optional `release-version=X.Y.Z`. A historical override must
-match the requested `scylla-cdc-X.Y.Z` tag. Without an override, historical
-preparation derives the version from that tag and verifies the prepared tag before
-publication. Invalid inputs fail before building.
+Releases are published from a merged, version-only pull request. Nothing is pushed
+to `master`: the signed release commit is published through its tag.
+
+1. From a clean checkout of current `master`, generate the version change and push it
+   to a `release/VERSION` branch of this repository (not a fork):
+
+   ```bash
+   git switch -c release/1.3.19 origin/master
+   python3 scripts/release/release_pr.py prepare --version 1.3.19
+   git commit -am 'Release 1.3.19'
+   git push origin release/1.3.19
+   ```
+
+2. Open the pull request against `master`. Keep exactly one commit. **Release PR**
+   (`release-pr.yml`) recomputes the change from the base revision and rejects any other
+   difference, checks release blockers, runs the project and release helper tests, and
+   builds the release profile unsigned. It has no release credentials.
+3. After approval and a successful **Release PR validation** job, use **Squash and
+   merge**. `master` requires signed commits, which GitHub's rebase merge does not
+   create. If `master` advanced, update the branch and let validation run again first.
+4. The merge starts **Release** (`release.yml`). Its `handoff` job checks the PR, the
+   exact merged source and the successful validation of that PR head. The `release` job
+   repeats those checks, then waits for approval of the `release` environment.
+5. Maven prepares the signed release commit and tag from the parent of the merged
+   commit. Publication stops unless the tagged source equals the merged PR exactly.
+   After Central accepts the release, only the tag is pushed. `master` may advance
+   during publication without affecting the release.
+6. Reopen development with an ordinary reviewed PR. Another release cannot be prepared
+   until it merges:
+
+   ```bash
+   python3 scripts/release/release_pr.py prepare-next --version 1.3.20-SNAPSHOT
+   ```
+
+If a merged release never started publishing, dispatch **Release** from `master` with
+its PR number. The same checks apply. Do not use this after a partial publication;
+follow the recovery steps below.
+
+## Dry run
+
+**Release dry run** (`release-dry-run.yml`) stages an unpublished Central deployment. It
+does not push Git history or create a GitHub Release. Dispatch it from `master`:
+
+```sh
+gh workflow run release-dry-run.yml --ref master -f target-tag=master -f release-version=X.Y.Z
+```
+
+Its `validate` job runs without production signing or publishing credentials. It checks
+the release tooling and target policy, runs project tests, builds the release profile with
+signing disabled and records the exact target commit. The `release` job then waits for
+approval and uses a fresh runner. A run targeting `master` stops if `master` advances,
+including a final check immediately before staging.
+`target-tag` selects `master` by default, or the commit preceding an existing release tag.
+That commit must belong to the workflow's launch commit history on `master` and pass the
+same credential safety checks. A historical `release-version` must match the requested
+`scylla-cdc-X.Y.Z` tag; without one, the version is derived from the tag.
+
+## Release environment
 
 Both credentialed jobs share concurrency group `cdc-release`, with cancellation
 disabled and [`queue: max`](https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues/)
-retaining up to 100 pending jobs. Validation runs independently; queued or
-approval-delayed jobs recheck `master` before signing and immediately before
-publication. All pages of open
-`release-blocker` issues and PRs are checked before validation, before approval,
-after approval and before publication. API failures block progress.
+retaining up to 100 pending jobs. Neither job restores a validation workspace or Maven
+cache, and project tests are not repeated with production credentials.
+All pages of open `release-blocker` issues and PRs are checked during release PR
+validation, after approval and before publication. API failures block progress.
 
-```sh
-# Signed staging upload, with mandatory project tests and environment approval:
-gh workflow run release-dry-run.yml --ref master -f target-tag=master -f release-version=X.Y.Z
-# Production publication (requires separate approval):
-gh workflow run release.yml --ref master -f target-tag=master -f release-version=X.Y.Z
-```
-
-Before running it, a repository owner must create and protect that environment,
+Before the first release, a repository owner must create and protect the `release` environment,
 configure its protection rules and allowed deployment refs, and store
 `GPG_PRIVATE_KEY`
 (ASCII-armored protected signing-subkey export) and `GPG_PASSPHRASE` (single-line
@@ -119,9 +149,7 @@ artifact signing. Central publishing plugin `0.12.0` and release plugin `3.3.1`
 retain Java 11, reactor updates, Maven coordinates and publication exclusions.
 With the current `master` POM, publication waits for Central's `published`
 state; dry runs wait for `validated` with automatic publication disabled.
-Historical recovery uses the selected POM's publishing configuration and may
-return at `validated`. Historical runs never push Git history or create GitHub
-releases. The Make recipes reject missing
+The Make recipes reject missing
 and placeholder Sonatype credentials before preparation and retain sanitized Maven stdout and stderr.
 With the current POM, production permits up to 7200 seconds for Central's
 published state; dry runs permit 1800 seconds for validation. A timeout still
@@ -136,17 +164,17 @@ boundary. Do not derive it from the release tag's parent or replace it after
 preparation. Do not change or replace existing release tags. A failed verification
 blocks publication.
 
-Both jobs first check out the workflow's launch SHA and preserve its Makefile,
-release helpers and public certificate in runner temporary storage. Validation
-then selects the requested source and records its exact SHA. The release job
-uses that SHA even if the selected tag moves after validation. It executes the
+The release job first checks out the workflow's launch SHA and preserves its Makefile,
+release helpers and public certificate in runner temporary storage. It then selects
+the source by exact SHA: the merged commit's parent for a release, or the validated
+commit for a dry run, even if the selected tag moves after validation. It executes the
 preserved tooling through explicit paths, so historical Makefiles and helpers
 cannot replace it. POMs and Maven runtime options from the selected source must
 pass the trusted credential safety checks before any signing key is imported.
 Shell commands, Make recipes and workflow structure are reviewed and tested with
-the repository; the runtime guard does not parse them. Historical releases never
-push their prepared commits or tags to SCM, and existing remote tags remain
-unchanged. Only a release targeting `master` pushes its prepared history.
+the repository; the runtime guard does not parse them. Dry runs never push their
+prepared commits or tags, and existing remote tags remain unchanged. A release pushes
+only its new tag.
 
 These checks inspect expressions without evaluating the Maven model. Simple
 nonreserved aliases and canonical public metadata such as `${project.version}`
@@ -178,7 +206,7 @@ limit discards both streams and records a fixed overflow message, even if only
 one stream was noisy. Maven continues running and its exit status is preserved;
 log overflow does not interrupt publication. Successful Maven parents with
 pipe-connected descendants wait for their output streams to close before the
-workflow can push release history. A collection error before EOF fails the command
+workflow can push the release tag. A collection error before EOF fails the command
 even if the parent exited successfully. Failed parents have a bounded drain period,
 then remaining descendants are stopped before returning failure. Signing commands
 also stop their remaining process group before removing the session keyring.
@@ -259,20 +287,17 @@ the original `RELEASE_BASE_COMMIT`, signed commits and tag. A workflow rerun cre
 automatic continuation of a partial deployment. If Central has a validated
 unpublished deployment, finish or remove that deployment deliberately rather
 than uploading it twice. If any coordinates are already published, never replace
-them or reuse the version: choose a new `release-version` and document the gap.
-If publication succeeded but SCM push failed, recover and verify the exact signed
-history and push it after reconciling remote `master`; do not publish again.
+them or reuse the version: release a new version and document the gap.
+If publication succeeded but the tag push failed, recover and verify the exact signed
+tag and push it; do not publish again.
 
-Historical recovery selects the requested tag's predecessor and reruns Maven
-preparation and publication only when its POMs and runtime configuration satisfy
-the trusted credential policy. Old tags without those controls are rejected.
-Historical runs never push Git history or create a GitHub Release. If historical
-coordinates already exist, use a new version on `master`; never replace artifacts
-or remote tags.
+Old tags whose POMs and runtime configuration do not satisfy the trusted credential
+policy are rejected by the dry run. If coordinates already exist, release a new version;
+never replace artifacts or remote tags.
 
 ## GitHub distribution and partial publication
 
-After Central publication and the successful master push, the workflow signs and
+After Central publication and the successful tag push, the workflow signs and
 verifies four binaries from Maven's `target/checkout`, using the prepared metadata
 and POMs in the signed tag rather than the next snapshot or newest tag:
 
@@ -349,9 +374,9 @@ without deploying, and retrieve already-published Maven JARs and signatures
 from Central before running the GitHub-only recovery. Never repeat a successful
 Central upload just to rebuild missing GitHub assets.
 
-1. Inspect Central and GitHub before any retry. If Central succeeded and Git push
-   failed, recover the exact signed commits/tag, verify them against the original
-   baseline, reconcile `master`, and push only that history. Do not upload again.
+1. Inspect Central and GitHub before any retry. If Central succeeded and the tag push
+   failed, recover the exact signed commit and tag, verify them against the original
+   baseline, and push only that tag. Do not upload again.
 2. If Git succeeded but no GitHub release exists, restore that same trusted
    checkout and run public verification, then publish only the GitHub step:
 

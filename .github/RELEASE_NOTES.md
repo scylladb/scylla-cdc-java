@@ -1,10 +1,10 @@
 # Release notes
 
-Normal master releases create a GitHub Release after successful Central publication
-and the signed Git push. The helper verifies the four Java distribution binaries
+Releases create a GitHub Release after successful Central publication and the
+signed tag push. The helper verifies the four Java distribution binaries
 and four signatures, stages them in a draft, verifies all uploaded bytes, and then
 publishes. Existing releases and drafts fail without replacing notes or assets.
-Historical runs and staging dry runs never create GitHub releases.
+Staging dry runs never create GitHub releases.
 See [signing and recovery](../scripts/release/SIGNING.md) before retrying any step.
 
 `.github/release.yml` excludes PRs labeled `omit-from-release-notes`. The label is
@@ -40,6 +40,8 @@ the final check; these checks do not guarantee atomicity or race freedom. Inspec
 the current files and labels before generating notes.
 
 ## Before generating notes
+
+Complete these steps before merging the release pull request:
 
 1. Identify every PR since the previous release, including older merged PRs.
 2. Backfill labels through Actions → Classify release notes → Run workflow, or:

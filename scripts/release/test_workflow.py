@@ -16,13 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.workflow = workflow_source()
+        self.dry_run = workflow_source("release-dry-run")
         self.steps = re.split(r'^      - name: ', self.workflow, flags=re.M)[1:]
+        self.dry_run_steps = re.split(r'^      - name: ', self.dry_run, flags=re.M)[1:]
 
     def test_separate_jobs_and_scoped_secrets(self):
-        validate, release = self.workflow.split("\n  release:\n", 1)
-        self.assertNotIn("secrets.", validate)
-        self.assertNotIn("environment:", validate)
-        self.assertIn("needs: validate", release)
+        handoff, release = self.workflow.split("\n  release:\n", 1)
+        self.assertNotIn("secrets.", handoff)
+        self.assertNotIn("environment:", handoff)
+        self.assertIn("needs: handoff", release)
         self.assertIn("environment: release", release)
         self.assertNotIn("gpg-private-key:", release)
         self.assertNotIn("cache: maven", release)
@@ -31,19 +33,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(release.index("credentials.py"), release.index("Prepare release"))
 
     def test_only_credentialed_work_is_serialized(self):
-        validate, release = self.workflow.split("\n  release:\n", 1)
-        self.assertNotRegex(validate, r"(?m)^\s*concurrency:")
+        handoff, release = self.workflow.split("\n  release:\n", 1)
+        self.assertNotRegex(handoff, r"(?m)^\s*concurrency:")
         self.assertIn("    concurrency:\n      group: cdc-release\n"
                       "      cancel-in-progress: false\n", release)
 
     def run_shell_step(self, name, env, cwd=None):
-        step = next(step for step in self.steps if step.splitlines()[0] == name)
+        step = next(step for step in self.dry_run_steps if step.splitlines()[0] == name)
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         return subprocess.run(["bash", "-c", script], cwd=cwd,
                               env={**os.environ, **env}, capture_output=True, text=True, timeout=30)
 
     def test_invalid_inputs_fail_before_build_and_approval(self):
-        names = [step.splitlines()[0] for step in self.steps]
+        names = [step.splitlines()[0] for step in self.dry_run_steps]
         self.assertLess(names.index("Validate release inputs"),
                         names.index("Set up validation Java"))
         defaults = {"GITHUB_REF": "refs/heads/master", "RELEASE_TARGET_TAG": "master",
@@ -90,7 +92,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("master advanced after validation", result.stdout)
 
     def test_stale_dispatch_is_rejected_before_validation_starts(self):
-        names = [step.splitlines()[0] for step in self.steps]
+        names = [step.splitlines()[0] for step in self.dry_run_steps]
         self.assertLess(names.index('Check master before validation'), names.index('Validate release tooling'))
         self.assertLess(names.index('Check master before validation'), names.index('Validate target without release credentials'))
         with tempfile.TemporaryDirectory() as temp:
@@ -115,13 +117,13 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('master advanced before validation', result.stdout)
 
-    def test_readiness_is_rechecked_after_build_before_approval(self):
-        validate, release = self.workflow.split("\n  release:\n", 1)
+    def test_dry_run_readiness_is_rechecked_after_build_before_approval(self):
+        validate, release = self.dry_run.split("\n  release:\n", 1)
         build = validate.index("Validate target without release credentials")
         self.assertLess(build, validate.index("Recheck master before approval"))
         self.assertLess(build, validate.index("Recheck for open release blockers before approval"))
         self.assertIn("if: inputs.target-tag == 'master'", validate)
-        blockers = next(step for step in self.steps
+        blockers = next(step for step in self.dry_run_steps
                         if step.startswith("Recheck for open release blockers before approval\n"))
         self.assertNotIn("if:", blockers)
         # Approval and the publishing queue can outlast validation; retain fresh checks.
@@ -133,7 +135,7 @@ class WorkflowTests(unittest.TestCase):
         uploads = [step for step in self.steps
                    if step.startswith("Upload sanitized ")
                    and re.search(r"uses: actions/upload-artifact@", step)]
-        self.assertEqual(len(uploads), 4)
+        self.assertEqual(len(uploads), 2)
         paths = []
         for step in uploads:
             self.assertIn("if: always()", step)
@@ -142,14 +144,14 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(selected[0], ("${{ runner.temp }}/release-logs/stdout.log",
                                         "${{ runner.temp }}/release-logs/stderr.log"))
             paths.extend(selected)
-        self.assertEqual(paths.count("${{ runner.temp }}/release-logs/stdout.log"), 2)
-        self.assertEqual(paths.count("${{ runner.temp }}/release-logs/stderr.log"), 2)
+        self.assertEqual(paths.count("${{ runner.temp }}/release-logs/stdout.log"), 1)
+        self.assertEqual(paths.count("${{ runner.temp }}/release-logs/stderr.log"), 1)
         for action in re.findall(r"uses: (\S+)", self.workflow):
             self.assertRegex(action, r"@[0-9a-f]{40}$")
 
     def test_dry_run_excludes_publication_and_notifications(self):
         dry_run = workflow_source("release-dry-run")
-        for name in ("Push changes to SCM", "Create GitHub Release", "Notify Confluent Hub",
+        for name in ("Push changes to SCM", "Push signed release tag", "Create GitHub Release", "Notify Confluent Hub",
                      "Open fallback issue if Confluent was not notified"):
             self.assertNotIn(name, dry_run)
         self.assertIn("release blockers", dry_run)
@@ -160,17 +162,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("git describe", (ROOT / "Makefile").read_text())
 
     def test_inputs_are_not_interpolated_into_shell(self):
-        for step in self.steps:
+        for step in self.steps + self.dry_run_steps:
             if '        run:' in step:
                 self.assertNotIn('${{ inputs.', step.split('        run:', 1)[1])
 
-    def test_master_recheck_runs_after_blockers_immediately_before_publication(self):
+    def test_source_is_rechecked_after_blockers_immediately_before_publication(self):
+        for steps, check, perform in (
+            (self.steps, "Require the prepared tag to match the merged PR", "Perform release"),
+            (self.dry_run_steps, "Recheck validated master before publication", "Perform release dry-run"),
+        ):
+            names = [step.splitlines()[0] for step in steps]
+            index = names.index(perform)
+            self.assertEqual(names[index - 2:index], ["Recheck for open release blockers", check])
         names = [step.splitlines()[0] for step in self.steps]
-        index = names.index("Recheck validated master before publication")
-        self.assertEqual(names[index - 1], "Recheck for open release blockers")
-        self.assertEqual(names[index + 1], "Perform release")
-        self.assertIn("if: inputs.target-tag == 'master'",
-                      self.steps[index])
+        self.assertEqual(names[names.index("Perform release") + 1], "Push signed release tag")
 
     def test_policy_check_has_read_only_permissions_and_pinned_actions(self):
         policy = (ROOT / '.github/workflows/release-credential-safety.yml').read_text()
