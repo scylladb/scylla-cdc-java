@@ -10,6 +10,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+import release_pr
 import signing
 
 PREFIX = "scylla-cdc-"
@@ -162,7 +163,7 @@ def verify_uploads(tag, release_id, files):
 
 
 def publish():
-    tag, _ = identity()
+    tag, version = identity()
     signing.verify_prepared()
     files = artifacts()
     if any(not Path(str(path) + ".asc").is_file() for path in files):
@@ -171,8 +172,10 @@ def publish():
     files = [item for path in files for item in (path, Path(str(path) + ".asc"))]
     lookup(tag)
     verify_remote_tag(tag)
+    previous = release_pr.previous_tag(version)
     notes = api_json("--method", "POST", "repos/{owner}/{repo}/releases/generate-notes", "-f", "tag_name=" + tag,
-                     "-f", "configuration_file_path=.github/release.yml")
+                     "-f", "configuration_file_path=.github/release.yml",
+                     *(["-f", "previous_tag_name=" + previous] if previous else []))
     if not isinstance(notes, dict) or not isinstance(notes.get("body"), str):
         raise signing.SigningError("Could not generate release notes.")
     with tempfile.TemporaryDirectory(prefix="release-notes-") as temp:

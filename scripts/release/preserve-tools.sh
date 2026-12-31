@@ -5,7 +5,7 @@ if [[ "$GITHUB_REF" != refs/heads/master ]]; then
   exit 1
 fi
 mkdir -p "$RUNNER_TEMP/release-tooling"
-cp scripts/release/{guard.py,signing.py,assets.py,credentials.py,publisher.asc,check-blockers.sh,setup-maven.sh} \
+cp scripts/release/{guard.py,signing.py,assets.py,credentials.py,release_pr.py,release_project.py,publisher.asc,check-blockers.sh,setup-maven.sh} \
   Makefile "$RUNNER_TEMP/release-tooling/"
 echo "RELEASE_GUARD=$RUNNER_TEMP/release-tooling/guard.py" >> "$GITHUB_ENV"
 echo "RELEASE_SIGNING_HELPER=$RUNNER_TEMP/release-tooling/signing.py" >> "$GITHUB_ENV"

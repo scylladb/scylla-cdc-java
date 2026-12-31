@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 class BlockerTests(unittest.TestCase):
     def test_all_gates_preserve_trusted_tooling_and_fail_closed(self):
         commands = []
-        for workflow in ("release", "release-dry-run"):
+        for workflow, count in (("release-pr", 1), ("release", 2), ("release-dry-run", 4)):
             source = workflow_source(workflow)
             gates = [line.strip().removeprefix("run: ") for line in source.splitlines()
                      if "run: bash " in line and "check-blockers.sh" in line]
-            self.assertEqual(len(gates), 4)
+            self.assertEqual(len(gates), count)
             commands.extend(gates)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

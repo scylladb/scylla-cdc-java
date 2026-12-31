@@ -86,12 +86,13 @@ runs:
         set -euo pipefail
         if [[ "$RELEASE_TARGET_TAG" != master ]]; then
           git check-ref-format "refs/tags/$RELEASE_TARGET_TAG"
-          tag_commit=$(git rev-parse --verify "refs/tags/$RELEASE_TARGET_TAG^{commit}")
-          if ! git merge-base --is-ancestor "$tag_commit" "$RELEASE_WORKFLOW_COMMIT"; then
-            echo "Historical release tag is outside the workflow's trusted master history."
+          # Release commits are published only through their tags; their predecessor is on master.
+          source_commit=$(git rev-parse --verify "refs/tags/$RELEASE_TARGET_TAG~1^{commit}")
+          if ! git merge-base --is-ancestor "$source_commit" "$RELEASE_WORKFLOW_COMMIT"; then
+            echo "Historical release source is outside the workflow's trusted master history."
             exit 1
           fi
-          git checkout --detach "$tag_commit~1"
+          git checkout --detach "$source_commit"
         fi
         git rev-parse HEAD | sed 's/^/sha=/' >> "$GITHUB_OUTPUT"
     - name: Validate target without release credentials
