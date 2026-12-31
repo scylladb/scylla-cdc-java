@@ -15,8 +15,10 @@ import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -50,7 +52,7 @@ public class WorkerLifecycleTest {
     }
 
     @Test
-    public void interruptDuringInvokeAllStopsWorker() throws Exception {
+    public void interruptWhileActionsAreQueuedStopsWorker() throws Exception {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -66,7 +68,7 @@ public class WorkerLifecycleTest {
         try {
             assertTrue(occupied.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
             runner.start();
-            // The occupied executor keeps the first action queued in invokeAll.
+            // The occupied executor keeps the first action queued.
             await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .until(() -> !executor.getQueue().isEmpty());
             runner.interrupt();
@@ -80,6 +82,37 @@ public class WorkerLifecycleTest {
             runner.join(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS));
         }
         assertTrue(executor.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void stopFromAnotherThreadWhileActionsAreQueuedReturns() throws Exception {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+        CountDownLatch occupied = new CountDownLatch(1);
+        executor.submit(() -> {
+            occupied.countDown();
+            new CountDownLatch(1).await();
+            return null;
+        });
+        Worker worker = worker(executor, new MockWorkerCQL(), new MockWorkerTransport());
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread runner = runner(worker, new AtomicBoolean(), failure);
+        try {
+            assertTrue(occupied.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            runner.start();
+            await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .until(() -> !executor.getQueue().isEmpty());
+            // shutdownNow() drops the queued action; nothing may wait on it.
+            worker.stop();
+            runner.join(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS));
+            assertFalse(runner.isAlive());
+            assertNull(failure.get());
+            assertTrue(executor.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        } finally {
+            runner.interrupt();
+            worker.stop();
+            executor.shutdownNow();
+            runner.join(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS));
+        }
     }
 
     @Test
@@ -134,10 +167,10 @@ public class WorkerLifecycleTest {
         AtomicReference<Worker> workerReference = new AtomicReference<>();
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1) {
             @Override
-            public void execute(Runnable command) {
+            public <T> Future<T> submit(Callable<T> task) {
                 // Force stop after the run loop's stop check, before executor submission.
                 workerReference.get().stop();
-                super.execute(command);
+                return super.submit(task);
             }
         };
         Worker worker = worker(executor, new MockWorkerCQL(), new MockWorkerTransport());
@@ -156,7 +189,7 @@ public class WorkerLifecycleTest {
         RejectedExecutionException failure = new RejectedExecutionException("injected rejection");
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1) {
             @Override
-            public void execute(Runnable command) {
+            public <T> Future<T> submit(Callable<T> task) {
                 throw failure;
             }
         };

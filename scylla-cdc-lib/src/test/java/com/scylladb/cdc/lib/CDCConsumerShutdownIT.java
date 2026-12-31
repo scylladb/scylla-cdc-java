@@ -7,6 +7,7 @@ import com.scylladb.cdc.cql.driver3.Driver3Session;
 import com.scylladb.cdc.model.TableName;
 import com.scylladb.cdc.model.worker.Task;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -82,7 +83,7 @@ class CDCConsumerShutdownIT extends BaseScyllaIntegrationTest {
         await().alias("worker startup").atMost(10, TimeUnit.SECONDS)
                 .until(() -> fieldUnchecked(transport, "currentWorker") != null);
         executor = (ScheduledExecutorService) field(field(transport, "currentWorker"), "executor");
-        executor.execute(cql::blockInterruptibly);
+        executor.execute(cql::block);
         assertTrue(cql.entered.await(10, TimeUnit.SECONDS));
         closer.start();
         await().alias("worker termination wait").atMost(10, TimeUnit.SECONDS)
@@ -92,12 +93,34 @@ class CDCConsumerShutdownIT extends BaseScyllaIntegrationTest {
         closer.join(10_000);
         assertFalse(closer.isAlive());
         assertInstanceOf(InterruptedException.class, result.get());
+        cql.release.countDown();
         assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
-        assertTrue(cql.interrupted.get(), "Worker action must be interrupted by shutdownNow");
         if (failSessionClose) {
             assertArrayEquals(new Throwable[]{closeFailure}, result.get().getSuppressed());
         }
         assertTrue(transport.isReadyToStart());
+        assertTrue(sessionClosed(cql.session));
+    }
+
+    @Test
+    void stopInterruptsBlockedWorkerAction() throws Exception {
+        cql = new BlockingWorker(false);
+        consumer = consumer(cql);
+        AtomicReference<Throwable> result = new AtomicReference<>();
+        closer = closer(consumer, false, result);
+        consumer.start();
+        LocalTransport transport = (LocalTransport) field(consumer, "transport");
+        await().alias("worker startup").atMost(10, TimeUnit.SECONDS)
+                .until(() -> fieldUnchecked(transport, "currentWorker") != null);
+        executor = (ScheduledExecutorService) field(field(transport, "currentWorker"), "executor");
+        executor.execute(cql::blockInterruptibly);
+        assertTrue(cql.entered.await(10, TimeUnit.SECONDS));
+        closer.start();
+        closer.join(10_000);
+        assertFalse(closer.isAlive(), "close() must not wait for an interruptible action");
+        assertNull(result.get());
+        assertTrue(cql.interrupted.get(), "Worker.stop() must interrupt the blocked action");
+        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
         assertTrue(sessionClosed(cql.session));
     }
 
