@@ -3,6 +3,8 @@ package com.scylladb.cdc.cql.driver4;
 import com.datastax.oss.driver.api.core.ConsistencyLevel;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.CqlSessionBuilder;
+import com.datastax.oss.driver.api.core.config.ClientRouteProxy;
+import com.datastax.oss.driver.api.core.config.ClientRoutesConfig;
 import com.google.common.flogger.FluentLogger;
 import com.scylladb.cdc.cql.CQLConfiguration;
 
@@ -18,6 +20,9 @@ import com.scylladb.cdc.cql.CQLConfiguration;
  *       advertises in the peers table or, when it advertises none (as on ScyllaDB), the port of its
  *       first control connection. A warning is logged when a contact point's port differs from
  *       {@code defaultPort}.</li>
+ *   <li>Client routes ({@link CQLConfiguration#getClientRoutes()}) are supported only here. Contact
+ *       points are kept: the first control connection goes to them, and the routes are then read from
+ *       {@code system.client_routes}. {@code defaultPort} is passed as the native transport port.</li>
  *   <li>Settings 4.x cannot honour are ignored, with a warning when the session is built.</li>
  * </ul>
  */
@@ -39,6 +44,14 @@ public class Driver4Session implements AutoCloseable {
         builder = builder
                 .withConfigLoader(Driver4Configuration.configLoader(cqlConfiguration))
                 .addContactPoints(cqlConfiguration.contactPoints);
+        if (!cqlConfiguration.getClientRoutes().isEmpty()) {
+            ClientRoutesConfig.Builder routes = ClientRoutesConfig.builder()
+                    .withNativeTransportPort(cqlConfiguration.getDefaultPort());
+            for (CQLConfiguration.ClientRoute route : cqlConfiguration.getClientRoutes()) {
+                routes.addEndpoint(new ClientRouteProxy(route.getConnectionId(), route.getConnectionAddrOverride()));
+            }
+            builder = builder.withClientRoutesConfig(routes.build());
+        }
         if (cqlConfiguration.user != null && cqlConfiguration.password != null) {
             builder = builder.withAuthCredentials(cqlConfiguration.user, cqlConfiguration.password);
         }

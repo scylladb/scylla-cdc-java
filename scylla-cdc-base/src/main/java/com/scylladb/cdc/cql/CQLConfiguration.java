@@ -5,7 +5,11 @@ import com.google.common.base.Preconditions;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 public class CQLConfiguration {
     private static final ConsistencyLevel DEFAULT_CONSISTENCY_LEVEL = ConsistencyLevel.LOCAL_QUORUM;
@@ -64,6 +68,69 @@ public class CQLConfiguration {
         EC2_MULTI_REGION
     }
 
+    /**
+     * A client route: one {@code connection_id} of the {@code system.client_routes} table
+     * (cloud private endpoints, such as AWS PrivateLink), with an optional address that overrides
+     * the {@code address} column of that connection's rows.
+     */
+    public static final class ClientRoute {
+        private final String connectionId;
+        private final String connectionAddrOverride;
+
+        /**
+         * @param connectionId           the {@code connection_id} to read routes for.
+         * @param connectionAddrOverride plain hostname or IP address (no port) to use instead of
+         *                               the table's {@code address}; may be {@code null}.
+         */
+        public ClientRoute(String connectionId, String connectionAddrOverride) {
+            this.connectionId = Preconditions.checkNotNull(connectionId);
+            Preconditions.checkArgument(!connectionId.trim().isEmpty(), "connectionId must not be empty");
+            Preconditions.checkArgument(connectionAddrOverride == null || !connectionAddrOverride.trim().isEmpty(),
+                    "connectionAddrOverride must not be blank");
+            this.connectionAddrOverride = connectionAddrOverride;
+        }
+
+        public ClientRoute(String connectionId) {
+            this(connectionId, null);
+        }
+
+        public String getConnectionId() {
+            return connectionId;
+        }
+
+        /**
+         * @return the address override, or {@code null} if the table's address is used.
+         */
+        public String getConnectionAddrOverride() {
+            return connectionAddrOverride;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof ClientRoute)) {
+                return false;
+            }
+            ClientRoute that = (ClientRoute) o;
+            return connectionId.equals(that.connectionId)
+                    && Objects.equals(connectionAddrOverride, that.connectionAddrOverride);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(connectionId, connectionAddrOverride);
+        }
+
+        @Override
+        public String toString() {
+            return "ClientRoute{connectionId='" + connectionId + "'"
+                    + (connectionAddrOverride != null ? ", connectionAddrOverride='" + connectionAddrOverride + "'" : "")
+                    + "}";
+        }
+    }
+
     public final List<InetSocketAddress> contactPoints;
     public final String user;
     public final String password;
@@ -81,6 +148,7 @@ public class CQLConfiguration {
     public final Integer poolingMaxRequestsPerConnectionLocal;
     public final Integer poolTimeoutMillis;
     public final int defaultPort;
+    private final List<ClientRoute> clientRoutes;
 
     private CQLConfiguration(List<InetSocketAddress> contactPoints,
                              String user, String password, ConsistencyLevel consistencyLevel,
@@ -90,7 +158,8 @@ public class CQLConfiguration {
                              Integer maxPoolLocal, Integer poolingMaxQueueSize,
                              Integer poolingMaxRequestsPerConnectionLocal,
                              Integer poolTimeoutMillis,
-                             int defaultPort
+                             int defaultPort,
+                             List<ClientRoute> clientRoutes
                              ) {
         this.contactPoints = Preconditions.checkNotNull(contactPoints);
         Preconditions.checkArgument(!contactPoints.isEmpty());
@@ -115,6 +184,16 @@ public class CQLConfiguration {
         this.poolingMaxQueueSize = poolingMaxQueueSize;
         this.poolingMaxRequestsPerConnectionLocal = poolingMaxRequestsPerConnectionLocal;
         this.poolTimeoutMillis = poolTimeoutMillis;
+
+        this.clientRoutes = Collections.unmodifiableList(new ArrayList<>(Preconditions.checkNotNull(clientRoutes)));
+        Set<String> connectionIds = new HashSet<>();
+        for (ClientRoute route : this.clientRoutes) {
+            Preconditions.checkArgument(connectionIds.add(route.getConnectionId()),
+                    "Duplicate client route connection ID: %s", route.getConnectionId());
+        }
+        // The driver resolves node addresses either through client routes or through an address translator.
+        Preconditions.checkArgument(this.clientRoutes.isEmpty() || addressTranslator == AddressTranslatorType.NONE,
+                "Client routes and an address translator are mutually exclusive");
     }
 
     /**
@@ -189,6 +268,20 @@ public class CQLConfiguration {
         return addressTranslator;
     }
 
+    /**
+     * Returns the configured client routes (cloud private endpoints, such as AWS PrivateLink).
+     * <p>
+     * When non-empty, the driver discovers node addresses from the {@code system.client_routes}
+     * table instead of the peers table. Contact points are still required: they are used for the
+     * first control connection, from which the routes are read. Only the driver 4.x module
+     * supports client routes.
+     *
+     * @return an unmodifiable list of client routes, empty if none were configured.
+     */
+    public List<ClientRoute> getClientRoutes() {
+        return clientRoutes;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -210,6 +303,7 @@ public class CQLConfiguration {
         private Integer poolingMaxQueueSize = null;
         private Integer poolingMaxRequestsPerConnectionLocal = null;
         private Integer poolTimeoutMillis = null;
+        private final List<ClientRoute> clientRoutes = new ArrayList<>();
 
         public Builder addContactPoint(InetSocketAddress contactPoint) {
             Preconditions.checkNotNull(contactPoint);
@@ -390,8 +484,35 @@ public class CQLConfiguration {
             return this;
         }
 
+        /**
+         * Sets the client routes, replacing any set before. See {@link CQLConfiguration#getClientRoutes()}.
+         * Not supported by scylla-cdc-driver3, which rejects a configuration with client routes.
+         *
+         * @param clientRoutes client routes to set; empty disables client routes.
+         * @return a reference to this builder.
+         */
+        public Builder withClientRoutes(Collection<ClientRoute> clientRoutes) {
+            Preconditions.checkNotNull(clientRoutes);
+            this.clientRoutes.clear();
+            this.clientRoutes.addAll(clientRoutes);
+            return this;
+        }
+
+        /**
+         * Adds a client route. See {@link #withClientRoutes(Collection)}.
+         *
+         * @param connectionId           the {@code connection_id} of the route.
+         * @param connectionAddrOverride hostname or IP address without port overriding the table's
+         *                               address, or {@code null}.
+         * @return a reference to this builder.
+         */
+        public Builder addClientRoute(String connectionId, String connectionAddrOverride) {
+            this.clientRoutes.add(new ClientRoute(connectionId, connectionAddrOverride));
+            return this;
+        }
+
         public CQLConfiguration build() {
-            return new CQLConfiguration(contactPoints, user, password, consistencyLevel, localDCName, localRackName, replicaOrdering, addressTranslator, sslConfig, queryOptionsFetchSize, corePoolLocal, maxPoolLocal, poolingMaxQueueSize, poolingMaxRequestsPerConnectionLocal, poolTimeoutMillis, defaultPort);
+            return new CQLConfiguration(contactPoints, user, password, consistencyLevel, localDCName, localRackName, replicaOrdering, addressTranslator, sslConfig, queryOptionsFetchSize, corePoolLocal, maxPoolLocal, poolingMaxQueueSize, poolingMaxRequestsPerConnectionLocal, poolTimeoutMillis, defaultPort, clientRoutes);
         }
     }
 }

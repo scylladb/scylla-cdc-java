@@ -2,6 +2,8 @@ package com.scylladb.cdc.cql.driver4;
 
 import com.datastax.oss.driver.api.core.AllNodesFailedException;
 import com.datastax.oss.driver.api.core.CqlSessionBuilder;
+import com.datastax.oss.driver.api.core.config.ClientRouteProxy;
+import com.datastax.oss.driver.api.core.config.ClientRoutesConfig;
 import com.datastax.oss.driver.api.core.ssl.SslEngineFactory;
 import com.scylladb.cdc.cql.CQLConfiguration;
 import com.scylladb.cdc.cql.SslConfig;
@@ -89,12 +91,44 @@ public class Driver4SessionTest {
         assertNull(builder.sslEngineFactory);
     }
 
+    @Test
+    public void testClientRoutesArePassedToTheBuilder() {
+        CQLConfiguration configuration = CQLConfiguration.builder()
+                .addContactPoint("127.0.0.1", 9042)
+                .addClientRoute("conn-1", "proxy.example.com")
+                .addClientRoute("conn-2", null)
+                .build();
+        RecordingBuilder builder = new RecordingBuilder();
+
+        Driver4Session.configure(builder, configuration);
+
+        assertEquals(Arrays.asList(new ClientRouteProxy("conn-1", "proxy.example.com"), new ClientRouteProxy("conn-2")),
+                builder.clientRoutesConfig.getEndpoints());
+        assertEquals(9042, builder.clientRoutesConfig.getNativeTransportPort());
+    }
+
+    @Test
+    public void testNoClientRoutesByDefault() {
+        RecordingBuilder builder = new RecordingBuilder();
+
+        Driver4Session.configure(builder, CQLConfiguration.builder().addContactPoint("127.0.0.1", 9042).build());
+
+        assertNull(builder.clientRoutesConfig);
+    }
+
     /**
      * Records what {@link Driver4Session#configure} passes to the driver's builder.
      */
     private static final class RecordingBuilder extends CqlSessionBuilder {
         private List<String> credentials;
         private SslEngineFactory sslEngineFactory;
+        private ClientRoutesConfig clientRoutesConfig;
+
+        @Override
+        public CqlSessionBuilder withClientRoutesConfig(ClientRoutesConfig clientRoutesConfig) {
+            this.clientRoutesConfig = clientRoutesConfig;
+            return super.withClientRoutesConfig(clientRoutesConfig);
+        }
 
         @Override
         public CqlSessionBuilder withAuthCredentials(String username, String password) {
