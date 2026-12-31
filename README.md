@@ -172,6 +172,31 @@ state corruption. For horizontal scaling, use the
 Kafka Connect, which distributes work across multiple tasks via Kafka's built-in offset
 mechanism.
 
+## Keyspaces migrated from vnodes to tablets
+
+When ScyllaDB migrates a keyspace from vnodes to tablets, the CDC log of its tables keeps
+working, but a table's changes up to its switch are in the streams of the vnode-based CDC
+generations, and later changes in the table's tablet streams. The switch is the timestamp listed
+for the table in `system.cdc_timestamps` after the one at the unix epoch.
+
+`CDCConsumer` follows each table across the migration: it reads the table from the vnode-based
+generations until its switch, then from its tablet streams, once the table's changes before the
+switch are consumed. The other tables of the consumer keep their own source. A consumer can also
+read tables of vnode-based and tablet keyspaces together, which earlier versions of the library
+refused with a "Mixed tablet configuration" error.
+
+A consumer built on `Master` with its own `MasterTransport` or `MasterCQL` follows the switch
+only if both implement the hooks: `MasterCQL.supportsTableGenerationTimestamps()` and
+`MasterTransport.supportsPerTableVnodeTasks()`. Otherwise it reads either the vnode-based
+generations or the tablet streams, depending on whether the keyspace uses tablets: running
+through the end of the migration, it gets no changes after the switch, and started after the
+end of the migration, no changes before the switch.
+
+Once `CDCConsumer` has read a table this way, a persistent `CDCStateStore` can hold a vnode-based
+generation for that table (`loadGenerationId(TableName)`). Earlier versions of the library don't
+expect one there, and can skip or re-read changes if they are started with such a store: don't
+downgrade the library without starting from an empty store.
+
 ## Useful links
 
 - [Scylla Docs - Change Data Capture (CDC)](https://docs.scylladb.com/using-scylla/cdc/)
