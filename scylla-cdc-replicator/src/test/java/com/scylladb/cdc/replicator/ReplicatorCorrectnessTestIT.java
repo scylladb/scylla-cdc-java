@@ -269,6 +269,12 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
             "CREATE TABLE ks.tbl_untouched_list (pk text, ck int, l list<int>, v int, w int, f frozen<list<int>>, fu frozen<ks.udt_simple>, PRIMARY KEY (pk, ck))"
       );
 
+      private static final Schema schemaStatic = new Schema(
+            "ks",
+            "tbl_static",
+            "CREATE TABLE ks.tbl_static (pk text, ck int, s int static, v int, PRIMARY KEY (pk, ck))"
+      );
+
       @ParameterizedTest
       @EnumSource(value = Mode.class)
       public void testSimpleInserts(Mode mode) {
@@ -848,6 +854,26 @@ public class ReplicatorCorrectnessTestIT extends BaseScyllaIntegrationTest {
                         "INSERT INTO %s (pk, ck, v) VALUES ('udt', 5, (999, 888, 'zxc'))",
                         "UPDATE %s SET v.c = null WHERE pk = 'udt' AND ck = 6",
                         "UPDATE %s SET v = {a: 923, b: 123456, c: ''} WHERE pk = 'udt' AND ck = 7",
+                  }
+            );
+
+            performTest(data, mode);
+      }
+
+      @ParameterizedTest
+      @EnumSource(value = Mode.class)
+      public void testStaticColumnUpdates(Mode mode) {
+            TestData data = new TestData(
+                  "staticColumnUpdates",
+                  schemaStatic,
+                  new String[] {
+                        "UPDATE %s SET s = 1 WHERE pk = 'staticColumnUpdates'",
+                        "UPDATE %s SET s = 2, v = 3 WHERE pk = 'staticColumnUpdates' AND ck = 1",
+                        "UPDATE %s SET v = 4 WHERE pk = 'staticColumnUpdates' AND ck = 2",
+                        "UPDATE %s SET s = 5 WHERE pk = 'staticColumnUpdatesOnly'",
+                        "UPDATE %s SET s = null, v = 6 WHERE pk = 'staticColumnUpdatesDeleted' AND ck = 1",
+                        "UPDATE %s SET s = 7 WHERE pk = 'staticColumnUpdatesDeleted'",
+                        "UPDATE %s SET s = null WHERE pk = 'staticColumnUpdatesDeleted'",
                   }
             );
 
